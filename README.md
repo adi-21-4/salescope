@@ -4,7 +4,7 @@ SalesScope turns a shop's sales spreadsheet into a dashboard, AI-written
 insights, a plain-English question box, and a revenue forecast. Upload a CSV or
 Excel file, confirm what each column means, and explore the results.
 
-![SalesScope agent performance and trend charts](screenshots/dashboard-overview.png)
+![SalesScope sales overview with key figures, revenue trend, and forecast](screenshots/dashboard-overview.png)
 
 **Contents:** [Set up](#set-up-first-time-only) ·
 [Run](#run-the-app) ·
