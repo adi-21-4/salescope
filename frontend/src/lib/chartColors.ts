@@ -12,6 +12,8 @@ export const CATEGORICAL_COLORS = [
 ];
 
 export const SEQUENTIAL_COLOR = "var(--chart-sequential-450)";
+// Draws the eye to one thing per chart: the leading bar, or the forecast.
+export const ACCENT_COLOR = "var(--accent)";
 
 export const CHART_INK_MUTED = "var(--chart-ink-muted)";
 export const CHART_INK_SECONDARY = "var(--chart-ink-secondary)";

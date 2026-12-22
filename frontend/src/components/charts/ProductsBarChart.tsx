@@ -1,6 +1,6 @@
-import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ProductRevenue } from "@/api/dashboard";
-import { CHART_GRIDLINE, CHART_INK_MUTED, SEQUENTIAL_COLOR } from "@/lib/chartColors";
+import { ACCENT_COLOR, CHART_GRIDLINE, CHART_INK_MUTED, SEQUENTIAL_COLOR } from "@/lib/chartColors";
 import { tooltipContentStyle, tooltipLabelStyle } from "./tooltipStyle";
 
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
@@ -8,9 +8,11 @@ const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "
 interface Props {
   data: ProductRevenue[];
   emptyMessage?: string;
+  /** Accent the best seller. Off where being first isn't an achievement. */
+  highlightTop?: boolean;
 }
 
-export default function ProductsBarChart({ data, emptyMessage }: Props) {
+export default function ProductsBarChart({ data, emptyMessage, highlightTop = false }: Props) {
   if (data.length === 0) {
     return (
       <p className="text-sm text-[hsl(var(--muted-foreground))]">
@@ -19,6 +21,7 @@ export default function ProductsBarChart({ data, emptyMessage }: Props) {
     );
   }
   const height = Math.max(120, data.length * 32);
+  const top = Math.max(...data.map((row) => row.revenue));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <BarChart data={data} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 4 }}>
@@ -43,7 +46,9 @@ export default function ProductsBarChart({ data, emptyMessage }: Props) {
           labelStyle={tooltipLabelStyle}
           formatter={(value) => [currency.format(Number(value)), "Revenue"]}
         />
-        <Bar dataKey="revenue" fill={SEQUENTIAL_COLOR} radius={[0, 4, 4, 0]} barSize={16} isAnimationActive="auto" animationBegin={50} animationDuration={650} animationEasing="ease-out" />
+        <Bar dataKey="revenue" fill={SEQUENTIAL_COLOR} radius={[0, 4, 4, 0]} barSize={16} isAnimationActive="auto" animationBegin={50} animationDuration={650} animationEasing="ease-out">
+          {data.map((row) => <Cell key={row.product} fill={highlightTop && row.revenue === top ? ACCENT_COLOR : SEQUENTIAL_COLOR} />)}
+        </Bar>
       </BarChart>
     </ResponsiveContainer>
   );

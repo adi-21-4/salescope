@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.dataset import DatasetStatus
 
@@ -16,6 +16,7 @@ MappingRole = ColumnRole | Literal["ignore"]
 class UploadedDatasetResponse(BaseModel):
     id: uuid.UUID
     original_filename: str
+    display_name: str | None
     file_type: str
     status: DatasetStatus
     row_count_raw: int | None
@@ -24,6 +25,16 @@ class UploadedDatasetResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class RenameDatasetRequest(BaseModel):
+    name: str | None = Field(max_length=120, description="Blank or null goes back to the file's own name.")
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _tidy(cls, value: object) -> object:
+        # Postgres text can't hold NUL, and stray spacing only makes names look alike.
+        return " ".join(value.replace("\x00", "").split()) or None if isinstance(value, str) else value
 
 
 class RoleCandidate(BaseModel):

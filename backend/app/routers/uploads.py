@@ -9,12 +9,14 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.deps import get_current_shop_id
 from app.models.dataset import DatasetStatus, UploadedDataset
+from app.models.insight import InsightCard
 from app.models.sales_record import SalesRecord
 from app.schemas.dataset import (
     ColumnDetectionResponse,
     ConfirmMappingRequest,
     ConfirmMappingResponse,
     DatasetPreviewResponse,
+    RenameDatasetRequest,
     RoleCandidate,
     UploadedDatasetResponse,
 )
@@ -25,6 +27,7 @@ from app.services.storage import save_upload
 
 router = APIRouter(prefix="/datasets", tags=["datasets"])
 
+INSERT_BATCH_SIZE = 1000
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB — generous for a small shop's sales export
 
 
@@ -99,6 +102,20 @@ def get_dataset(
     db: Session = Depends(get_db),
 ) -> UploadedDataset:
     return _get_owned_dataset(dataset_id, shop_id, db)
+
+
+@router.patch("/{dataset_id}", response_model=UploadedDatasetResponse)
+def rename_dataset(
+    dataset_id: uuid.UUID,
+    body: RenameDatasetRequest,
+    shop_id: uuid.UUID = Depends(get_current_shop_id),
+    db: Session = Depends(get_db),
+) -> UploadedDataset:
+    dataset = _get_owned_dataset(dataset_id, shop_id, db)
+    dataset.display_name = body.name
+    db.commit()
+    db.refresh(dataset)
+    return dataset
 
 
 @router.get("/{dataset_id}/preview", response_model=DatasetPreviewResponse)
@@ -205,9 +222,15 @@ def confirm_mapping(
             }
         )
 
-    if rows:
-        stmt = pg_insert(SalesRecord).values(rows).on_conflict_do_nothing(
-            index_elements=["shop_id", "row_hash"]
+    # Confirming again (e.g. to correct a mapping) replaces this dataset's rows
+    # and the AI insights derived from them, rather than mixing old and new.
+    db.query(SalesRecord).filter_by(shop_id=shop_id, dataset_id=dataset.id).delete()
+    db.query(InsightCard).filter_by(shop_id=shop_id, dataset_id=dataset.id).delete()
+
+    # Batched because Postgres allows at most 65,535 bind parameters per statement.
+    for start in range(0, len(rows), INSERT_BATCH_SIZE):
+        stmt = pg_insert(SalesRecord).values(rows[start : start + INSERT_BATCH_SIZE]).on_conflict_do_nothing(
+            index_elements=["dataset_id", "row_hash"]
         )
         db.execute(stmt)
 
@@ -217,9 +240,7 @@ def confirm_mapping(
     inserted_count = (
         db.query(SalesRecord).filter_by(shop_id=shop_id, dataset_id=dataset.id).count()
     )
-    # rows that passed cleaning but didn't insert under THIS dataset_id either
-    # duplicated within this same file (duplicate_count, already counted) or
-    # matched a row already sitting in the shop's data from a previous upload.
+    # Uploads are independent, so this is normally 0.
     already_existed_count = len(rows) - inserted_count
 
     dataset.status = DatasetStatus.CLEANED

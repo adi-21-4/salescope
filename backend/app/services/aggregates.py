@@ -101,7 +101,7 @@ def performance_highlights(df: pd.DataFrame) -> list[dict]:
                 "kind": "weekday",
                 "label": "Strongest day",
                 "value": strongest["day"],
-                "detail": f"{strongest['avg_revenue']:,.0f} average daily revenue",
+                "detail": f"₹{strongest['avg_revenue']:,.0f} average daily revenue",
             })
 
     return highlights

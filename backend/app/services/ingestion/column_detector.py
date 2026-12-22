@@ -25,8 +25,12 @@ ROLE_KEYWORDS: dict[str, list[str]] = {
     "agent": [
         "agent", "rep", "sales rep", "salesperson", "sales person", "sales representative", "representative",
         "sales executive", "executive", "assigned to", "staff",
+        "billing user", "billed by", "sold by", "cashier",
     ],
-    "customer_id": ["customer id", "customer_id", "customer number", "client id", "client number", "buyer id"],
+    "customer_id": [
+        "customer id", "customer_id", "customer number", "client id", "client number", "buyer id",
+        "customer name", "client name", "buyer name", "party name", "customer phone", "customer mobile",
+    ],
     "payment_method": [
         "payment method", "payment_method", "paymentmethod", "pay method",
         "paid via", "payment type", "payment mode", "tender type",
@@ -76,6 +80,12 @@ def _name_keyword_scores(column_name: str) -> dict[str, float]:
             matches = [match for match in matches if match not in {"cost", "unit cost"}]
         if matches:
             scores[role] = min(0.92, 0.62 + 0.02 * max(len(match) for match in matches))
+    # "Customer Name" also contains the product keyword "name", and names rarely
+    # repeat within a sample, which looks like a product too. Score it below an ID so
+    # a file with both uses the ID: two customers can share a name.
+    if re.search(r" (customer|client|buyer|party) (name|phone|mobile) ", name) or name.strip() in {"customer", "client", "buyer"}:
+        scores.pop("product", None)
+        scores["customer_id"] = 0.75
     # When both a "gross" and "net" total column exist, prefer net: it already
     # reflects discounts/returns, which is what a shop actually cares about as
     # revenue -- a small nudge so it wins the same-role conflict resolution.

@@ -4,17 +4,20 @@ import { CHART_BASELINE, CHART_GRIDLINE, CHART_INK_MUTED, SEQUENTIAL_COLOR } fro
 import { tooltipContentStyle, tooltipLabelStyle } from "./tooltipStyle";
 
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+const plainNumber = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2 });
 
 interface Props {
   data: NLDataPoint[];
   chartType: "line" | "bar" | "number";
+  valueFormat: "currency" | "number";
 }
 
-export default function QueryResultChart({ data, chartType }: Props) {
+export default function QueryResultChart({ data, chartType, valueFormat }: Props) {
   if (data.length === 0) return null;
+  const format = (value: number) => (valueFormat === "number" ? plainNumber : currency).format(value);
 
   if (chartType === "number") {
-    return <p className="text-3xl font-semibold tabular-nums">{currency.format(data[0].value)}</p>;
+    return <p className="text-3xl font-semibold tabular-nums">{format(data[0].value)}</p>;
   }
 
   const ChartComponent = chartType === "line" ? LineChart : BarChart;
@@ -34,13 +37,13 @@ export default function QueryResultChart({ data, chartType }: Props) {
           tick={{ fill: CHART_INK_MUTED, fontSize: 12 }}
           axisLine={false}
           tickLine={false}
-          tickFormatter={(v) => currency.format(v)}
+          tickFormatter={(v) => format(v)}
           width={70}
         />
         <Tooltip
           contentStyle={tooltipContentStyle}
           labelStyle={tooltipLabelStyle}
-          formatter={(value) => [currency.format(Number(value)), "Value"]}
+          formatter={(value) => [format(Number(value)), "Value"]}
         />
         {chartType === "line" ? (
           <Line type="monotone" dataKey="value" stroke={SEQUENTIAL_COLOR} strokeWidth={2} dot={false} isAnimationActive="auto" animationBegin={60} animationDuration={700} animationEasing="ease-out" />

@@ -25,6 +25,7 @@ class UploadedDataset(Base):
     shop_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("shops.id"), nullable=False, index=True)
 
     original_filename: Mapped[str] = mapped_column(String(500))
+    display_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     file_type: Mapped[str] = mapped_column(String(10))
     storage_path: Mapped[str] = mapped_column(String(1000))
     status: Mapped[DatasetStatus] = mapped_column(

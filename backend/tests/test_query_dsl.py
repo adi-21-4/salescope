@@ -99,3 +99,10 @@ def test_top_n_respects_limit_cap():
     )
     result = execute_query(_sample_df(), spec)
     assert len(result["data"]) == 1
+
+
+def test_count_is_the_number_of_rows_whatever_aggregation_is_chosen():
+    df = pd.DataFrame({"sale_date": pd.to_datetime(["2026-01-05"] * 3), "product_name": ["A", "A", "B"], "revenue": [1.0, 2.0, 3.0]})
+    for agg in ("sum", "avg", "count", "max"):
+        spec = QuerySpec(operation="top_n", group_by="product", metric="count", agg=agg, limit=5, chart_type="bar")
+        assert execute_query(df, spec)["data"][0] == {"label": "A", "value": 2.0}

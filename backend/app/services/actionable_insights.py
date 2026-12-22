@@ -4,6 +4,8 @@ import math
 
 import pandas as pd
 
+from app.services.unusual_days import find_unusual_days
+
 
 def _point(label: str, value: float, compare: float | None = None, marked: bool = False, note: str | None = None) -> dict:
     return {
@@ -108,32 +110,29 @@ def build_actionable_insights(df: pd.DataFrame) -> list[dict]:
                 "suggested_question": "Which products earned the most in the latest week?",
             })
 
-    # Robust median/MAD outlier scan over selling days, avoiding closed-day zeros.
+    # The same rules as the "Unusual days" card, so the two never disagree.
     daily = work.groupby(work.sale_date.dt.normalize()).revenue.sum().sort_index()
-    if len(daily) >= 14:
-        median = float(daily.median())
-        mad = float((daily - median).abs().median())
-        limit = max(3.5 * 1.4826 * mad, 0.6 * median, 1.0)
-        deviations = (daily - median).abs()
-        unusual = deviations[deviations > limit]
-        if not unusual.empty:
-            day = unusual.idxmax()
-            actual = float(daily.loc[day])
-            direction = "above" if actual > median else "below"
-            recent = daily.tail(18)
-            cards.append({
-                "id": "sales_anomaly", "category": "anomaly", "title": f"Unusual sales day: {day.strftime('%b %d').replace(' 0', ' ')}",
-                "summary": f"Revenue was ₹{actual:,.0f}, {direction} the typical selling day of ₹{median:,.0f}.",
-                "explanation": "Compares daily revenue on selling days with the dataset median. A day is flagged only when it exceeds the larger of 3.5 scaled median absolute deviations, 60% of the median, or ₹1. This robust baseline is less affected by one large sale than an average.",
-                "period": f"{len(daily)} selling days observed", "metric_label": "Revenue vs median", "metric_value": round(actual - median, 2), "value_format": "currency",
-                "point_format": "currency",
-                "chart_ref": "revenue-chart", "points": [_point(index.strftime("%b %d"), value, median, index == day) for index, value in recent.items()],
-                "drivers": [
-                    {"label": str(name), "dimension": "product_name", "current": round(float(value), 2), "previous": 0.0, "change": round(float(value), 2)}
-                    for name, value in work[work.sale_date.dt.normalize() == day].groupby("product_name").revenue.sum().sort_values(ascending=False).head(4).items()
-                ],
-                "suggested_question": "Which products earned the most on the unusual sales day?",
-            })
+    unusual_days = find_unusual_days(work)["days"]
+    if unusual_days:
+        top = unusual_days[0]
+        day, actual, median = pd.Timestamp(top["date"]), top["revenue"], top["usual"]
+        direction = "above" if actual > median else "below"
+        # The two weeks or so around the day, so the chart always shows it.
+        position = int(daily.index.searchsorted(day))
+        recent = daily.iloc[max(0, position - 9):position + 9]
+        cards.append({
+            "id": "sales_anomaly", "category": "anomaly", "title": f"Unusual sales day: {day.strftime('%b %d').replace(' 0', ' ')}",
+            "summary": f"Revenue was ₹{actual:,.0f}, {direction} the usual ₹{median:,.0f}.",
+            "explanation": "Compares each day with the median selling day in the weeks around it, and with the same weekday when weekdays clearly differ. A day is flagged only when it is at least 60% away from that and well outside the usual day-to-day scatter (3.5 scaled median absolute deviations).",
+            "period": f"{len(daily)} selling days observed", "metric_label": "Revenue vs usual", "metric_value": round(actual - median, 2), "value_format": "currency",
+            "point_format": "currency",
+            "chart_ref": "revenue-chart", "points": [_point(index.strftime("%b %d"), value, median, index == day) for index, value in recent.items()],
+            "drivers": [
+                {"label": str(name), "dimension": "product_name", "current": round(float(value), 2), "previous": 0.0, "change": round(float(value), 2)}
+                for name, value in work[work.sale_date.dt.normalize() == day].groupby("product_name").revenue.sum().sort_values(ascending=False).head(4).items()
+            ],
+            "suggested_question": "Which products earned the most on the unusual sales day?",
+        })
 
     # Pareto concentration: contribution from the leading 20% of distinct products.
     if work.product_name.notna().sum() > 0:

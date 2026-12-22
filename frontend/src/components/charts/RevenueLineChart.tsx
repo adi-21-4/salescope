@@ -1,6 +1,6 @@
-import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { RevenuePoint } from "@/api/dashboard";
-import { CHART_BASELINE, CHART_GRIDLINE, CHART_INK_MUTED, CHART_INK_SECONDARY, SEQUENTIAL_COLOR } from "@/lib/chartColors";
+import { Area, CartesianGrid, ComposedChart, Legend, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import type { ForecastPoint, RevenuePoint } from "@/api/dashboard";
+import { ACCENT_COLOR, CHART_BASELINE, CHART_GRIDLINE, CHART_INK_MUTED, CHART_INK_SECONDARY, SEQUENTIAL_COLOR } from "@/lib/chartColors";
 import { tooltipContentStyle, tooltipLabelStyle } from "./tooltipStyle";
 
 const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
@@ -9,11 +9,12 @@ interface ChartRow {
   period: string;
   revenue: number | null;
   forecastRevenue: number | null;
+  range: [number, number] | null;
 }
 
 interface Props {
   data: RevenuePoint[];
-  forecast?: RevenuePoint[];
+  forecast?: ForecastPoint[];
 }
 
 export default function RevenueLineChart({ data, forecast }: Props) {
@@ -23,14 +24,15 @@ export default function RevenueLineChart({ data, forecast }: Props) {
     // the last actual point also seeds the forecast series so the dashed line
     // visually connects to where the solid line ends, instead of a gap.
     forecastRevenue: forecast && forecast.length > 0 && i === data.length - 1 ? d.revenue : null,
+    range: forecast && forecast.length > 0 && i === data.length - 1 ? [d.revenue, d.revenue] : null,
   }));
   if (forecast && forecast.length > 0) {
-    chartData.push(...forecast.map((f) => ({ period: f.period, revenue: null, forecastRevenue: f.revenue })));
+    chartData.push(...forecast.map((f) => ({ period: f.period, revenue: null, forecastRevenue: f.revenue, range: [f.low, f.high] as [number, number] })));
   }
 
   return (
     <ResponsiveContainer width="100%" height={280}>
-      <LineChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+      <ComposedChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
         <CartesianGrid stroke={CHART_GRIDLINE} vertical={false} />
         <XAxis
           dataKey="period"
@@ -48,10 +50,27 @@ export default function RevenueLineChart({ data, forecast }: Props) {
         <Tooltip
           contentStyle={tooltipContentStyle}
           labelStyle={tooltipLabelStyle}
-          formatter={(value, name) => [currency.format(Number(value)), name]}
+          formatter={(value, name) => [Array.isArray(value) ? value.map((edge) => currency.format(Number(edge))).join(" – ") : currency.format(Number(value)), name]}
         />
         {forecast && forecast.length > 0 && (
           <Legend wrapperStyle={{ fontSize: 12, color: CHART_INK_SECONDARY }} />
+        )}
+        {forecast && forecast.length > 0 && (
+          <Area
+            type="monotone"
+            dataKey="range"
+            name="Likely range"
+            legendType="rect"
+            style={{ pointerEvents: "none" }}
+            stroke="none"
+            fill={ACCENT_COLOR}
+            fillOpacity={0.14}
+            activeDot={false}
+            isAnimationActive="auto"
+            animationBegin={120}
+            animationDuration={620}
+            animationEasing="ease-out"
+          />
         )}
         <Line
           type="monotone"
@@ -71,10 +90,9 @@ export default function RevenueLineChart({ data, forecast }: Props) {
             type="monotone"
             dataKey="forecastRevenue"
             name="Forecast"
-            stroke={SEQUENTIAL_COLOR}
-            strokeWidth={2}
+            stroke={ACCENT_COLOR}
+            strokeWidth={2.5}
             strokeDasharray="5 5"
-            strokeOpacity={0.6}
             dot={false}
             activeDot={{ r: 4 }}
             isAnimationActive="auto"
@@ -83,7 +101,7 @@ export default function RevenueLineChart({ data, forecast }: Props) {
             animationEasing="ease-out"
           />
         )}
-      </LineChart>
+      </ComposedChart>
     </ResponsiveContainer>
   );
 }

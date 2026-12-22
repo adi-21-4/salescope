@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { listDatasets, uploadDataset, type UploadedDataset } from "@/api/datasets";
+import { Pencil } from "lucide-react";
+import { uploadDataset, type UploadedDataset } from "@/api/datasets";
+import RenameForm from "@/components/RenameForm";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useWorkspace } from "@/hooks/useWorkspace";
+import { datasetLabel } from "@/lib/datasets";
 
 const STATUS_LABEL: Record<UploadedDataset["status"], string> = {
   uploaded: "Uploaded",
@@ -14,20 +18,13 @@ const STATUS_LABEL: Record<UploadedDataset["status"], string> = {
 
 export default function Upload() {
   const navigate = useNavigate();
-  const [datasets, setDatasets] = useState<UploadedDataset[]>([]);
+  const { datasets, loadFailed, refreshDatasets, renameDataset } = useWorkspace();
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const refreshDatasets = useCallback(() => {
-    listDatasets().then(setDatasets).catch(() => setError("Could not load past uploads"));
-  }, []);
-
-  useEffect(() => {
-    refreshDatasets();
-  }, [refreshDatasets]);
 
   async function handleFile(file: File) {
     setError(null);
@@ -66,7 +63,7 @@ export default function Upload() {
             onDrop={onDrop}
             onClick={() => fileInputRef.current?.click()}
             className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed p-10 text-center transition-colors ${
-              isDragging ? "border-[hsl(var(--primary))] bg-[hsl(var(--muted))]" : "border-[hsl(var(--border))]"
+              isDragging ? "border-[var(--accent)] bg-[var(--accent-soft)]" : "border-[hsl(var(--border))] hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
             }`}
           >
             <p className="font-medium">Drag & drop a CSV or Excel file here</p>
@@ -87,7 +84,7 @@ export default function Upload() {
             <div className="mt-4">
               <div className="h-2 w-full overflow-hidden rounded-full bg-[hsl(var(--muted))]">
                 <div
-                  className="h-full origin-left bg-[hsl(var(--primary))] transition-transform duration-300 ease-out"
+                  className="h-full origin-left bg-[var(--accent)] transition-transform duration-300 ease-out"
                   style={{ transform: `scaleX(${progress / 100})` }}
                 />
               </div>
@@ -103,15 +100,20 @@ export default function Upload() {
           <CardTitle>Past uploads</CardTitle>
         </CardHeader>
         <CardContent>
-          {datasets.length === 0 ? (
-            <p className="text-sm text-[hsl(var(--muted-foreground))]">No uploads yet.</p>
+          {loadFailed && <p className="mb-3 text-sm text-[hsl(var(--destructive))]">Could not load past uploads</p>}
+          {!datasets?.length ? (
+            !loadFailed && <p className="text-sm text-[hsl(var(--muted-foreground))]">{datasets ? "No uploads yet." : "Loading…"}</p>
           ) : (
             <ul className="divide-y divide-[hsl(var(--border))]">
               {datasets.map((d) => (
-                <li key={d.id} className="flex items-center justify-between py-3 text-sm">
-                  <div>
-                    <p className="font-medium">{d.original_filename}</p>
+                <li key={d.id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 text-sm">
+                  <div className="min-w-0 flex-1 basis-60">
+                    {renamingId === d.id ? <RenameForm dataset={d} onRename={renameDataset} onClose={() => setRenamingId(null)} /> : <p className="flex items-center gap-1 font-medium">
+                      <span className="truncate" title={d.original_filename}>{datasetLabel(d)}</span>
+                      <button type="button" className="upload-rename" aria-label={`Rename ${datasetLabel(d)}`} title="Rename" onClick={() => setRenamingId(d.id)}><Pencil size={14} /></button>
+                    </p>}
                     <p className="text-[hsl(var(--muted-foreground))]">
+                      {d.display_name && <>{d.original_filename} · </>}
                       {d.status === "cleaned"
                         ? `${d.row_count_clean ?? 0} of ${d.row_count_raw ?? "?"} rows`
                         : `${d.row_count_raw ?? "?"} rows`}{" "}
@@ -123,12 +125,12 @@ export default function Upload() {
                       {STATUS_LABEL[d.status]}
                     </span>
                     {d.status === "cleaned" && (d.row_count_clean ?? 0) > 0 && (
-                      <Link to={`/dashboard/${d.id}`} className="text-[hsl(var(--primary))] hover:underline">
+                      <Link to={`/dashboard/${d.id}`} className="font-medium text-[var(--accent-text)] hover:underline">
                         View dashboard
                       </Link>
                     )}
                     {d.status === "mapping_pending" && (
-                      <Link to={`/datasets/${d.id}/mapping`} className="text-[hsl(var(--primary))] hover:underline">
+                      <Link to={`/datasets/${d.id}/mapping`} className="font-medium text-[var(--accent-text)] hover:underline">
                         Review mapping
                       </Link>
                     )}

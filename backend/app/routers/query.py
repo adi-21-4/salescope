@@ -72,4 +72,5 @@ def query_dataset(
         answer_text=nl_query.format_answer(spec, result),
         data=result["data"],
         chart_type=result["chart_type"],
+        value_format=nl_query.value_format(spec),
     )

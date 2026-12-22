@@ -12,7 +12,7 @@ const ROLE_OPTIONS: { value: MappingRole; label: string }[] = [
   { value: "status", label: "Status" },
   { value: "location", label: "Location / Branch" },
   { value: "agent", label: "Sales Agent" },
-  { value: "customer_id", label: "Customer ID (optional)" },
+  { value: "customer_id", label: "Customer name or ID (optional)" },
   { value: "payment_method", label: "Payment Method" },
 ];
 

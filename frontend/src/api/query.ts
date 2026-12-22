@@ -9,6 +9,7 @@ export interface NLQueryResult {
   answer_text: string;
   data: NLDataPoint[];
   chart_type: "line" | "bar" | "number";
+  value_format: "currency" | "number";
 }
 
 export async function askQuestion(datasetId: string, question: string) {

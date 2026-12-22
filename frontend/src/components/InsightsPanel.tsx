@@ -3,6 +3,7 @@ import { ArrowUpRight, Sparkles } from "lucide-react";
 import { getInsights, type InsightCard } from "@/api/insights";
 import { getActionableInsights, type ActionableInsight } from "@/api/dashboard";
 import type { InsightDetail } from "@/components/InsightDetailDialog";
+import { SkeletonLines } from "@/components/DashboardSkeleton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 
@@ -34,11 +35,12 @@ export default function InsightsPanel({ datasetId, className = "", onInsightClic
   function load(regenerate: boolean) {
     setIsLoading(true);
     setError(null);
-    Promise.allSettled([getInsights(datasetId, regenerate), getActionableInsights(datasetId)])
-      .then(([aiResult, dataResult]) => {
+    // Show the calculated insights as soon as they arrive; AI notes take longer.
+    const calculated = getActionableInsights(datasetId).then(setActionable);
+    Promise.allSettled([getInsights(datasetId, regenerate), calculated])
+      .then(([aiResult]) => {
         if (aiResult.status === "fulfilled") setInsights(aiResult.value);
         else setError(aiResult.reason?.response?.data?.detail ?? "AI notes are unavailable right now");
-        if (dataResult.status === "fulfilled") setActionable(dataResult.value);
       })
       .finally(() => setIsLoading(false));
   }
@@ -57,7 +59,7 @@ export default function InsightsPanel({ datasetId, className = "", onInsightClic
         </Button>
       </CardHeader>
       <CardContent className="dashboard-card-content insight-content">
-        {isLoading && actionable.length === 0 && <p className="insights-loading" role="status">Finding changes and outliers…</p>}
+        {isLoading && actionable.length === 0 && <div role="status"><span className="sr-only">Finding changes and outliers…</span><SkeletonLines count={5} /></div>}
         {error && !isLoading && actionable.length === 0 && <p className="text-sm text-[hsl(var(--destructive))]" role="alert">{error}</p>}
         {!isLoading && !error && insights?.length === 0 && actionable.length === 0 && (
           <p className="text-sm text-[hsl(var(--muted-foreground))]">No notable changes found yet.</p>
@@ -65,13 +67,13 @@ export default function InsightsPanel({ datasetId, className = "", onInsightClic
         {((insights?.length ?? 0) > 0 || actionable.length > 0) && <ul className="insight-list">
           {actionable.map((insight) => <li className="insight-item" key={insight.id}>
             <button type="button" className="insight-item-button" aria-label={`Open insight: ${insight.title}`} onClick={() => onInsightClick(toInsightDetail(insight))}>
-              <div className="insight-item-head"><p>{insight.title}</p><span className="insight-category">{CATEGORY_LABEL[insight.category] ?? insight.category}</span></div>
+              <div className="insight-item-head"><p>{insight.title}</p><span className={`insight-category insight-category--${insight.category}`}>{CATEGORY_LABEL[insight.category] ?? insight.category}</span></div>
               <p className="insight-support">{insight.summary}</p><ArrowUpRight className="insight-open-cue" size={15} aria-hidden="true" />
             </button>
           </li>)}
           {(insights ?? []).map((insight) => <li className="insight-item" key={insight.id}>
             <button type="button" className="insight-item-button" aria-label={`Open insight: ${insight.finding}`} onClick={() => onInsightClick(toAiDetail(insight))}>
-              <div className="insight-item-head"><p>{insight.finding}</p><span className="insight-category">{CATEGORY_LABEL[insight.category] ?? insight.category}</span></div>
+              <div className="insight-item-head"><p>{insight.finding}</p><span className={`insight-category insight-category--${insight.category}`}>{CATEGORY_LABEL[insight.category] ?? insight.category}</span></div>
               <p className="insight-support">{insight.supporting_stat}</p><ArrowUpRight className="insight-open-cue" size={15} aria-hidden="true" />
             </button>
           </li>)}

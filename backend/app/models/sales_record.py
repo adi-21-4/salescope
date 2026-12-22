@@ -12,11 +12,9 @@ from app.db.base import Base
 class SalesRecord(Base):
     __tablename__ = "sales_records"
     __table_args__ = (
-        # Scoped by shop only (not dataset) so re-uploading the same file — which
-        # creates a new UploadedDataset row — still dedupes against rows already
-        # persisted from a prior upload, rather than only catching dupes within a
-        # single file.
-        UniqueConstraint("shop_id", "row_hash", name="uq_sales_records_shop_hash"),
+        # Scoped by dataset: every upload is its own dashboard and may belong to a
+        # different business, so a matching row in another upload is not a duplicate.
+        UniqueConstraint("dataset_id", "row_hash", name="uq_sales_records_dataset_hash"),
         Index("ix_sales_records_shop_date", "shop_id", "sale_date"),
         Index("ix_sales_records_shop_dataset", "shop_id", "dataset_id"),
     )

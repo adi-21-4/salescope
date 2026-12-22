@@ -4,6 +4,7 @@ import { askQuestion, type NLQueryResult } from "@/api/query";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SkeletonLines } from "@/components/DashboardSkeleton";
 import QueryResultChart from "@/components/charts/QueryResultChart";
 
 interface Exchange {
@@ -69,10 +70,12 @@ export default function QueryBox({ datasetId, className = "", suggestedQuestion 
           </Button>
         </form>
 
+        {isLoading && <div className="query-pending" role="status"><span className="sr-only">Working out your answer…</span><SkeletonLines count={3} /></div>}
+
         {history.length > 0 && (
           <ul className="query-history">
             {history.map((exchange, i) => (
-              <li key={i} className="query-exchange">
+              <li key={history.length - i} className="query-exchange">
                 <p className="query-question">{exchange.question}</p>
                 {exchange.error && (
                   <p className="mt-2 text-sm text-[hsl(var(--destructive))]">{exchange.error}</p>
@@ -81,7 +84,7 @@ export default function QueryBox({ datasetId, className = "", suggestedQuestion 
                   <div className="mt-2">
                     <p className="text-sm text-[hsl(var(--muted-foreground))]">{exchange.result.answer_text}</p>
                     <div className="mt-2">
-                      <QueryResultChart data={exchange.result.data} chartType={exchange.result.chart_type} />
+                      <QueryResultChart data={exchange.result.data} chartType={exchange.result.chart_type} valueFormat={exchange.result.value_format} />
                     </div>
                   </div>
                 )}

@@ -81,7 +81,8 @@ def execute_query(df: pd.DataFrame, spec: QuerySpec) -> dict:
     for f in spec.filters:
         working = _apply_filter(working, f)
 
-    agg_name = _AGG_MAP[spec.agg]
+    # Each row counts as 1, so only a sum is meaningful (an average is always 1).
+    agg_name = "sum" if spec.metric == "count" else _AGG_MAP[spec.agg]
 
     if spec.operation in ("groupby_aggregate", "top_n"):
         if not spec.group_by:
@@ -97,13 +98,15 @@ def execute_query(df: pd.DataFrame, spec: QuerySpec) -> dict:
         limit = spec.limit if spec.operation == "top_n" else None
         grouped = grouped.head(limit or MAX_GROUPS_RETURNED)
 
-        data = [{"label": str(k), "value": round(float(v), 2)} for k, v in grouped.items()]
+        data = [{"label": k.date().isoformat() if isinstance(k, pd.Timestamp) else str(k), "value": round(float(v), 2)} for k, v in grouped.items()]
         return {"data": data, "chart_type": spec.chart_type}
 
     if spec.operation == "trend":
         freq = "W" if (spec.granularity or "week") == "week" else "MS"
         working = working.assign(__metric__=_metric_series(working, spec.metric))
-        series = working.set_index("sale_date")["__metric__"].resample(freq).agg(agg_name).fillna(0)
+        series = working.set_index("sale_date")["__metric__"].resample(freq).agg(agg_name)
+        # No sales means zero revenue, but not a zero average/min/max.
+        series = series.fillna(0) if agg_name in ("sum", "count") else series.dropna()
         data = [{"label": period.date().isoformat(), "value": round(float(v), 2)} for period, v in series.items()]
         return {"data": data, "chart_type": spec.chart_type}
 

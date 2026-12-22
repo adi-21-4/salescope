@@ -96,10 +96,10 @@ def test_location_column_detected_by_name():
     assert roles["Store Location"] == "location"
 
 
-def test_sales_agent_column_detected_as_location():
+def test_sales_agent_column_detected_as_agent():
     df = pd.DataFrame({"Sales_Executive": ["Amit", "Rachna", "Amit", "Neha", "Kiran"]})
     roles = _roles(df)
-    assert roles["Sales_Executive"] == "location"
+    assert roles["Sales_Executive"] == "agent"
 
 
 def test_payment_method_column_detected_by_name():
@@ -145,3 +145,8 @@ def test_net_amount_preferred_over_gross_amount_for_line_total():
     detections = {d.column: d for d in detect_columns(df)}
     winners = [c for c, d in detections.items() if d.role == "line_total"]
     assert winners == ["Net Amount"]
+
+
+def test_billing_user_column_detected_as_agent():
+    df = pd.DataFrame({"Billing_User": ["Neha", "Kiran", "Priya", "Neha"]})
+    assert _roles(df)["Billing_User"] == "agent"

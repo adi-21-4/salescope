@@ -1,0 +1,1208 @@
+SALESSCOPE: HOW EVERYTHING WORKS
+================================================================================
+
+This file explains the whole project: what each feature does, the maths behind
+it, what it assumes, and where it can be wrong. It describes the code as of
+December 2026. To install or run the app, see README.md.
+
+Money is written as "Rs" here. The app shows the rupee sign.
+
+
+CONTENTS
+--------------------------------------------------------------------------------
+   1. The project in one minute
+   2. The parts and how they talk to each other
+   3. The biggest assumptions (read this first)
+   4. Accounts and login
+   5. Uploading a file
+   6. Working out what each column means
+   7. Cleaning the data
+   8. The basic numbers
+   9. Dashboard charts
+  10. Sales agents
+  11. Revenue forecast
+  12. Compare periods
+  13. What if... (price and range simulator)
+  14. Unusual days
+  15. Insights: the calculated ones
+  16. Insights: the AI-written ones
+  17. Ask a question
+  18. Customers to win back
+  19. The screens, sidebar and animations
+  20. The database
+  21. The full list of API addresses
+  22. Where to find things in the code
+  23. Tests
+  24. Known limits
+  25. Every threshold in one table
+  26. Where these numbers come from
+  27. Small glossary
+
+
+================================================================================
+1. THE PROJECT IN ONE MINUTE
+================================================================================
+
+A shop owner uploads a sales spreadsheet. SalesScope then:
+
+  1. guesses what each column means (date, product, price and so on)
+  2. asks the owner to confirm or correct those guesses
+  3. cleans the rows and stores them in a database
+  4. calculates totals, charts, comparisons, a forecast and insights
+  5. optionally uses Claude (an AI model) to write findings and to understand
+     typed questions
+
+Almost everything is ordinary arithmetic. AI is used in only two places: the
+AI-written insights (section 16) and the question box (section 17). The rest
+works without an AI key.
+
+Each uploaded file is its own separate dashboard. Files are never added
+together, because they may belong to different businesses.
+
+
+================================================================================
+2. THE PARTS AND HOW THEY TALK TO EACH OTHER
+================================================================================
+
+  Browser                Backend                  Database
+  (React pages)  ---->   (FastAPI, Python) ---->  (Postgres 16, in Docker)
+  localhost:5173         localhost:8000           localhost:5432
+                              |
+                              +---->  uploaded files on disk
+                              |       (backend/storage/uploads)
+                              |
+                              +---->  Claude API (only for the AI features)
+
+FRONTEND: React 19, TypeScript, Vite, Tailwind CSS, Recharts for the charts.
+It draws the pages. The one calculation-heavy feature that runs in the browser
+is the what-if simulator, so its sliders respond instantly.
+
+BACKEND: FastAPI (Python). It checks who you are, reads the data and does the
+maths with pandas. The forecast uses SciPy for its likely range.
+
+DATABASE: Postgres. It stores accounts, uploads and cleaned sales rows.
+
+In development, the browser asks for addresses starting with /api. Vite removes
+the /api part and passes the request to the backend on port 8000.
+
+WHAT HAPPENS WHEN YOU OPEN A DASHBOARD
+  1. The browser sends several requests at once (totals, products, forecast...).
+  2. For each one, the backend checks your login and that the file is yours.
+  3. It loads that file's complete rows from Postgres into a pandas table.
+  4. It calculates the answer and returns it.
+Dashboard numbers aren't stored. They are recalculated from the rows each time,
+so they can't go out of date. The cost is that very large files load slower.
+
+
+================================================================================
+3. THE BIGGEST ASSUMPTIONS (READ THIS FIRST)
+================================================================================
+
+For each one: what is assumed, why, and what goes wrong if it isn't true.
+
+ONE ROW = ONE SALE
+  Why     Many files have no bill number, so rows can't always be grouped.
+  Effect  A bill with three products on three rows counts as three
+          transactions. "Transactions" is then too high and "Average sale" too
+          low. Revenue is not affected.
+
+EVERY AMOUNT IS IN RUPEES
+  Why     The app is made for Indian shops, and files rarely state a currency.
+  Effect  $, euro, pound and rupee signs are removed but nothing is converted.
+          A dollar file shows dollar amounts with a rupee sign.
+
+"TODAY" IS THE LAST SALE IN THE FILE
+  Why     A file is a snapshot. Using the real date would make an old file look
+          as if sales had stopped.
+  Effect  "Last 30 days" means the 30 days ending on the latest sale.
+
+A DAY WITH NO ROWS HAD NO SALES
+  Why     The file has no way to say "closed" or "data missing".
+  Effect  Missing data looks like a bad week in the charts and the forecast.
+
+ONLY THE DATE MATTERS, NOT THE TIME
+  Why     Many files have no time, and none of the features need it.
+  Effect  There is no busiest-hour analysis.
+
+THE FILE IS CORRECT
+  Why     The app has nothing to check it against.
+  Effect  A wrong price in the file is a wrong price here.
+
+PROFIT MEANS GROSS PROFIT
+  Why     Sales files hold the cost of goods at most, not rent or salaries.
+  Effect  Real profit is lower than the profit shown.
+
+THE NEAR FUTURE AND PAST ARE ALIKE
+  Why     Past sales are the only evidence the app has.
+  Effect  The forecast misses anything new, such as a festival or a competitor.
+
+The smaller choices, such as cut-offs, are explained in section 26.
+
+
+================================================================================
+4. ACCOUNTS AND LOGIN
+================================================================================
+
+SIGN UP creates two records: a shop and a user who belongs to it. Passwords need
+at least 8 characters. An email address can be used only once.
+
+PASSWORDS are never stored. The app stores a bcrypt hash, a one-way scramble. At
+login it scrambles what you typed and checks whether it matches.
+
+TOKENS. After login the browser gets two signed passes (JWTs):
+  access token    lasts 30 minutes, sent with every request
+  refresh token   lasts 14 days, used only to get a new pair
+When the access token expires, the browser swaps the refresh token for a new
+pair and repeats the request, so you don't notice. If that fails, you go back to
+the login page. The tokens are kept in the browser's localStorage and signed
+with JWT_SECRET from backend/.env. Anyone with that secret could forge a login,
+so keep it private.
+
+KEEPING SHOPS APART. The shop's ID comes from the signed token, never from
+anything the browser can edit. Every data request is filtered by it. Asking for
+another shop's file gives "not found".
+
+
+================================================================================
+5. UPLOADING A FILE
+================================================================================
+
+Accepted: .csv, .xlsx and .xls names, up to 25 MB. (Excel files are read with a
+library made for the modern .xlsx format, so a genuinely old .xls file may be
+rejected. Save it as .xlsx.)
+
+What happens:
+  1. The original file is saved, unchanged, in
+     backend/storage/uploads/<shop id>/<dataset id>.<extension>
+  2. The app checks that it can be read. If not, you see an error.
+  3. A record is created with the filename and number of rows.
+  4. You go to the column review page.
+
+Every column is first read as plain text. This stops codes such as "00123" from
+losing their zeros before the app knows what the column is.
+
+STATUS OF A FILE
+  Uploaded             saved, not yet opened for review
+  Needs column review  waiting for you to confirm the columns
+  Mapping confirmed    brief step while cleaning
+  Ready                cleaned and usable
+("Failed" exists in the code, but nothing sets it at the moment.)
+
+RENAMING. A file is normally shown by its filename without the extension, with _
+and - turned into spaces. You can give it your own name of up to 120
+characters. Clearing the name goes back to the filename. Only the label changes.
+
+There is no delete button yet.
+
+
+================================================================================
+6. WORKING OUT WHAT EACH COLUMN MEANS
+================================================================================
+
+The app looks for 12 roles:
+
+  date         when the sale happened (required)
+  price        price of ONE unit         \  one of these two
+  line_total   total for the whole row   /  is required
+  product      quantity      unit_cost     category     status
+  location     agent         customer_id   payment_method
+
+Each column gets a score for each role, from two clues.
+
+CLUE 1: THE HEADER. The header is compared with a list of known words for each
+role. Whole words must match, so "update" doesn't count as "date". Joined words
+such as "orderDate" are split first.
+
+    header score = 0.62 + 0.02 x (length of the longest matching keyword)
+                   but never more than 0.92
+
+Longer matches are more specific, so they score higher.
+  Example: "Qty" matches "qty" (3 letters):          0.62 + 0.06 = 0.68
+           "Unit Price" matches "unit price" (10):   0.62 + 0.20 = 0.82
+
+CLUE 2: THE CONTENTS. The first 200 non-empty values are checked:
+  more than 80% can be read as dates             date      +0.3 x that share
+  more than 80% are numbers, and
+     over 90% are whole and they average < 1000  quantity  +0.3 x that share
+     otherwise                                   price     +0.3 x that share
+  if mostly text:
+     40%+ of the distinct values are words like
+     "paid", "pending" or "cancelled"            status    +0.3 + 0.5 x share
+     under 5% of values are distinct             category  +0.3
+     over 30% of values are distinct             product   +0.3
+
+The two scores are added, up to a maximum of 1. The best role is suggested if it
+reaches 0.5. Below that the column is suggested as "ignore".
+
+IF TWO COLUMNS WANT THE SAME ROLE, the higher score wins and the other is left
+unassigned for you to decide.
+
+SPECIAL RULES
+  * Headers such as "Unit cost", "Cost price" and "COGS" mean cost, not price.
+  * "Net amount" gets +0.05 and "Gross amount" gets -0.05, so the net figure
+    wins. It already includes discounts.
+  * "Customer name", "Client phone" or just "Customer" count as the customer
+    (0.75), never the product. An actual customer ID scores higher and is
+    preferred, because two customers can share a name.
+
+These are only suggestions. You confirm them, and that choice is what is used.
+
+PRICE OR TOTAL? This is the choice that matters most. If a row says quantity 3
+and amount Rs 1,500, and the amount is really the row's total, marking it as a
+unit price would count Rs 4,500. If you mark both, only the total is used.
+
+STATUS. If there is a status column, you tick which values count as real sales.
+Values containing cancel, pending, refund, void, fail, declin, return or unpaid
+start unticked.
+
+
+================================================================================
+7. CLEANING THE DATA
+================================================================================
+
+The original file is read again and goes through these steps, in this order.
+
+  1. TIDY VALUES. Spaces around text are removed. Currency signs and commas are
+     removed from numbers, so "$1,250.00" becomes 1250.
+
+  2. READ DATES. 05/04/2026 could be 5 April or 4 May. If at least half the
+     dates look like that, the app tries both orders for the whole column:
+       a. use the order that can read more of the dates
+       b. if tied, use the order that gives the shorter overall period (a wrong
+          order scatters a real file across the year)
+       c. if still tied, use day first, as in India
+
+  3. WORK OUT PRICE. If you chose a row total:
+         unit price = row total / quantity
+     Without a quantity column, every row counts as 1 unit.
+
+  4. DROP ROWS WITH UNREADABLE DATES.
+
+  5. DROP ROWS WHOSE STATUS ISN'T TICKED. Capital letters don't matter.
+
+  6. MARK INCOMPLETE ROWS. A row with a missing or unreadable quantity or price
+     is stored but left out of every figure. It is still included in the "rows
+     are ready" count, so that count can be higher than the number of
+     transactions on the dashboard.
+
+  7. REMOVE DUPLICATES. A row is a duplicate only if EVERY column matches
+     another row, including columns you ignored. Spaces and capital letters
+     don't count as differences. The first copy is kept. If two genuine sales
+     are identical in every column, one of them is lost. An invoice number or a
+     time column prevents this.
+
+  8. SAVE. Ignored columns are kept too, in a field called "extra".
+
+You then see how many rows were kept and dropped, and why.
+
+Confirming the columns again replaces that file's old rows and clears its saved
+AI insights. It never mixes old and new.
+
+Refunds: a row with a negative amount is kept and reduces revenue.
+
+
+================================================================================
+8. THE BASIC NUMBERS
+================================================================================
+
+FOR EACH ROW (worked out by the database itself):
+
+    revenue       = quantity x unit price
+    gross profit  = quantity x (unit price - unit cost)
+
+FOR THE WHOLE FILE:
+
+    Revenue         = sum of revenue
+    Transactions    = number of rows
+    Average sale    = revenue / transactions
+    Units sold      = sum of quantity
+    Gross profit    = sum of gross profit, for rows that have a cost
+    Gross margin    = gross profit / revenue of those same rows x 100
+    Cost coverage   = revenue of rows with a cost / all revenue x 100
+
+  Example: 3 units at Rs 500 that cost Rs 300 each
+    revenue 1,500; profit 3 x 200 = 600; margin 600 / 1,500 = 40%
+
+Cost coverage matters. "40% margin, cost data for 50% of revenue" means the
+profit of the other half is unknown. The app doesn't guess it.
+
+QUICK READ (the strip at the top of the dashboard):
+  Top product        product with the most revenue, and its share
+  Leading category   category with the most revenue, and its share
+  Leading location   location with the most revenue, and its share
+  Strongest day      weekday with the highest average (see section 9)
+The category and location shares are of revenue from rows where that field is
+filled in. The product share is of all revenue.
+
+
+================================================================================
+9. DASHBOARD CHARTS
+================================================================================
+
+REVENUE OVER TIME. Revenue added up per day, week or month. Weeks run Monday to
+Sunday and are labelled by the Sunday. Periods with no sales show as 0. The
+first and last can look low simply because the file covers only part of them.
+In the week view, a dashed line shows the forecast and a shaded area its likely
+range.
+
+TOP PRODUCTS and LOWEST-REVENUE PRODUCTS. Up to 10 each, ranked by revenue. A
+product in the top list never also appears in the lowest list, so with 10 or
+fewer products the lowest list is empty.
+
+AVERAGE DAILY REVENUE BY WEEKDAY. Revenue is first added up per date, then those
+daily totals are averaged for each weekday. Only dates with at least one sale
+count, so closed days don't pull the average down.
+  Example: Mondays of Rs 8,000, Rs 12,000 and one closed Monday
+           average = 20,000 / 2 = Rs 10,000
+
+REVENUE BY MONTH. The total for each month.
+
+REVENUE BY CATEGORY, LOCATION AND PAYMENT METHOD.
+    share = that group's revenue / revenue of all rows with the field filled in
+Rows where the field is blank are left out. If there are more than 8 groups, the
+largest 7 are shown and the rest become "Other".
+
+
+================================================================================
+10. SALES AGENTS
+================================================================================
+
+Needs a column naming who made each sale. Agents are ranked by revenue, with
+their number of sales, average sale and share of all agents' revenue.
+
+A, B AND C GROUPS follow the 80/20 idea: a few people usually bring in most of
+the revenue. Going down the ranking, look at the running total BEFORE each
+agent:
+    below 80%          A
+    80% to below 95%   B
+    95% or more        C
+
+  Example: shares of 50, 25, 12, 8 and 5%
+    agent    before them    group
+      1           0%          A
+      2          50%          A
+      3          75%          A   (starts below 80, ends at 87)
+      4          87%          B
+      5          95%          C
+
+The backend returns up to 20 agents and the page shows the top 12. Clicking one
+shows their last 12 weeks, their top 2 products and their top 2 categories.
+
+This measures revenue only. It says nothing about effort, hours, territory or
+profit, so a C is not automatically a poor performer.
+
+
+================================================================================
+11. REVENUE FORECAST
+================================================================================
+
+Predicts the next 4 weeks from weekly totals, with a likely range.
+
+The idea: start with the simplest forecast, a recent average. Use something
+cleverer only if it would have predicted this shop's own past weeks clearly
+better.
+
+STEP 1: REMOVE PART WEEKS. If the file ends on a Wednesday, the last week looks
+like a crash that didn't happen. Part weeks at the start and end are left out of
+the calculation. The app looks at which weekdays the shop normally trades (those
+seen in at least half its weeks), so a shop closed on Sundays isn't treated as
+always having part weeks. At least 2 full weeks are needed.
+
+STEP 2: THE THREE METHODS
+
+  A. RECENT AVERAGE (the starting point)
+         forecast = average of the last 8 full weeks (or all, if fewer)
+     Every future week gets the same number.
+
+  B. TREND
+     Draws the straight line that fits the last 12 weeks best (least squares:
+     the smallest total of squared misses). Then it continues from the end of
+     that line, but each week's step is 85% of the one before:
+         week 1 = level + slope x 0.85
+         week 2 = week 1 + slope x 0.85 x 0.85        and so on
+     Example: the line ends at Rs 20,000 and rises Rs 1,000 a week.
+         week 1   20,000 + 850 = 20,850
+         week 2   20,850 + 723 = 21,573
+         week 3   21,573 + 614 = 22,187
+     The shrinking steps stop a good month from becoming endless growth.
+
+  C. LAST YEAR (needs 60 weeks or more)
+         forecast = the same week last year x (last 8 weeks / those same 8 weeks
+                    a year earlier)
+     "The same week last year" is averaged with the week on either side, so one
+     odd week isn't copied.
+     Example: that week was Rs 40,000 last year. The last 8 weeks average
+     Rs 60,000, against Rs 50,000 a year earlier.
+         40,000 x 60,000 / 50,000 = Rs 48,000
+
+STEP 3: TEST THEM ON THE PAST. The app pretends that it is some weeks ago, uses
+only the weeks before then, predicts the next 4, and compares them with what
+really happened. It then moves on one week and repeats, using up to the 12 most
+recent tests. At least 3 tests are needed. This takes about 10 full weeks for
+the trend and 66 for last year, or one more if the file ends mid-week.
+
+    miss = average distance between forecast and actual, ignoring direction
+
+The recent average is kept unless another method's miss is at least 15% smaller
+on the same weeks. If both others manage that, the better one is used. The 15%
+is there because with few weeks a small win is usually luck.
+
+STEP 4: THE LIKELY RANGE. The range is meant to contain the real figure about 8
+weeks out of 10.
+
+    range = forecast - w   to   forecast + w
+
+    with 3 or more tests:  w = t x (typical size of the past misses)
+    otherwise:             w = t x (spread of the last 8 weeks)
+                                 x square root of (1 + 1 / number of weeks)
+
+"Typical size" is the root mean square: square the misses, average them, take
+the square root. "Spread" is the standard deviation. t comes from Student's t
+table and makes the range wider when there is little evidence.
+  Example: only 3 weeks: Rs 90,000, 1,00,000 and 1,10,000.
+    average 1,00,000; spread 10,000; t = 1.89
+    w = 1.89 x 10,000 x 1.155 = about 21,800
+    likely between Rs 78,200 and Rs 1,21,800
+The low end never goes below 0. All 4 weeks get the same width, although later
+weeks are really a little less certain.
+
+STEP 5: WHAT THE CARD SAYS. Next week's forecast, its range, which method was
+used and, if it could be tested, how far off it was on past weeks:
+    total of the misses / total of actual sales in the tests x 100
+
+HOW ACCURATE IS IT? Measured in December 2026 by predicting 4 weeks at a time
+that had already happened. The figure is the total miss as a share of actual
+sales, so lower is better. "Before" is the earlier version, which used a
+straight line for short files and a method called Holt-Winters for longer ones.
+
+  File                                    Before    Now
+  Sample file (18 tests)                   16.6%    14.4%
+  Electronics file (5 tests)               44.9%    23.2%
+  Made-up shops, steady weeks              19.6%    16.7%
+  Made-up shops, uneven weeks              35.7%    27.4%
+  Made-up shops, very uneven weeks         58.8%    44.4%
+
+The made-up shops had flat, rising, falling, suddenly changing, drifting and
+yearly patterns, with 4 to 110 weeks of history. The biggest gains are for files
+under 8 weeks. The new method isn't better everywhere: for very steady shops
+with about 12 or 70 weeks, the earlier one was 1 to 3 points better.
+The likely range held the real figure 73% to 81% of the time in the made-up
+shops and 85% in the sample file. It was too narrow just after a sudden change.
+
+WHAT IT CAN'T DO
+  * It doesn't know about festivals, offers, price changes, new competitors or
+    stock problems. With 66 weeks it can follow last year's festivals, but one
+    that moves to another date (such as Diwali) will be misplaced.
+  * After a sudden change it needs a few weeks to catch up.
+  * Weekly sales vary by chance, and no method removes that.
+  * The stated miss is slightly flattering, because the method was chosen using
+    the same tests.
+
+
+================================================================================
+12. COMPARE PERIODS
+================================================================================
+
+Puts one period next to an earlier one.
+
+YOU CHOOSE a period: the last 7, 30 or 90 days up to the latest sale, any month,
+or your own dates. It starts on 30 days if the file covers at least 60 days,
+otherwise 7. You compare it with:
+
+  Days just before              the same number of days immediately before
+  Same dates, a month earlier   1-15 June against 1-15 May
+  Same dates, a year earlier    1-15 June 2026 against 1-15 June 2025
+
+A whole month is compared with a whole month, even if one has 30 days and the
+other 31. The two periods never overlap: if your dates are longer than a month,
+"a month earlier" steps back further until they don't.
+
+THE MATHS
+    change    = now - before
+    change %  = (now - before) / before x 100
+  Example: Rs 1,20,000 now, Rs 1,00,000 before: +Rs 20,000, or +20%
+No percentage is shown if "before" was zero.
+
+If the periods have different lengths, it also compares revenue PER DAY, because
+February would otherwise look worse than January just for being shorter.
+
+WHEN IT REFUSES TO GIVE A PERCENTAGE. The file's dates must cover at least 90%
+of both periods. Otherwise the change would mostly reflect missing data, so you
+see a warning instead. "Cover" means between the first and last sale in the
+file. Gaps in the middle aren't noticed.
+
+GROSS PROFIT is compared only if cost coverage in the two periods is within 5
+percentage points. Otherwise profit could seem to rise just because more costs
+were filled in.
+
+GREW / FELL THE MOST. Up to 4 each, by change in rupees and not in percent, for
+products, categories, locations, agents and payment methods. A small product
+that doubles therefore doesn't outrank a large one that moved more money.
+
+RUNNING TOTAL CHART. Adds revenue day by day from the start of each period, so
+you can see when one pulled ahead.
+
+It shows WHAT changed, not WHY. A period can be at most 10 years long.
+
+
+================================================================================
+13. WHAT IF... (PRICE AND RANGE SIMULATOR)
+================================================================================
+
+Answers: "If I had charged more or less, or sold fewer products, what would this
+period have looked like?" It replays a past period. It is not a forecast.
+
+It starts from each product's revenue, units and cost over the last 30 days, 90
+days or the whole file.
+
+PART A: CHANGING PRICES (-30% to +30%, for one product or all)
+
+You choose how shoppers react:
+    Buy the same amount   response 0
+    React a little        response 0.5
+    React evenly          response 1    a 10% rise loses 10% of units
+    React strongly        response 2    a 10% rise loses 20% of units
+
+    price factor   p = 1 + change% / 100
+    demand factor  d = 1 - response x change% / 100      (never below 0)
+
+    new units   = units   x d
+    new revenue = revenue x p x d
+    new cost    = cost    x d
+    new profit  = new revenue - new cost
+
+  Example: revenue Rs 1,00,000, cost Rs 60,000, so profit Rs 40,000.
+  Raise prices 10%, "React evenly": p = 1.1, d = 0.9
+    revenue = 1,00,000 x 1.1 x 0.9 = Rs 99,000   (down 1%)
+    cost    = 60,000 x 0.9         = Rs 54,000
+    profit                         = Rs 45,000   (up 12.5%)
+  Revenue falls slightly but profit rises, because fewer goods were bought.
+
+BREAK-EVEN is the most dependable part, because it needs no guess about
+shoppers. It says how far units can move before the new price is worse than the
+old one:
+
+    break-even unit change = G / (G + R x change%/100) - 1
+
+    G = current profit of the repriced products (revenue if costs are missing)
+    R = their current revenue
+
+  Same example, +10%:  40,000 / 50,000 - 1 = -20%
+     The rise pays off if you lose less than 20% of units.
+  Price cut, -10%:     40,000 / 30,000 - 1 = +33.3%
+     You would need to sell a third more just to earn the same.
+If the new price is at or below cost, no amount of sales breaks even, and the
+app says so.
+
+PART B: DROPPING THE WEAKEST PRODUCTS
+
+"Weakest" means lowest revenue in the chosen period. You can drop up to 10, but
+never more than half of the products. The product you are repricing is never
+dropped. You also set what share of those shoppers would buy something else:
+
+    moved revenue = dropped products' revenue x share
+    boost         = 1 + moved revenue / remaining products' revenue
+    every remaining product's units, revenue and cost are multiplied by boost
+
+  Example: products earn 60,000, 30,000 and 10,000. Drop the smallest, 50% switch
+    moved = 5,000; boost = 1 + 5,000/90,000 = 1.056; new revenue = Rs 95,000
+
+If you do both, the boost and the price change are multiplied together.
+
+THE CHART repeats the calculation for every 2% step from -30% to +30%.
+
+PROFIT IS SHOWN ONLY IF every row of every product has a cost. One missing cost
+would make profit look too high, so the app uses revenue instead.
+
+ASSUMES
+  * shoppers react in a straight line, equally for every product
+  * cost per unit doesn't change with volume
+  * switching shoppers spread across the other products in proportion to revenue
+  * no reaction from competitors, no seasons and no stock limits
+The shopper reaction is YOUR guess, not something learned from the data.
+Low revenue also doesn't always mean unimportant: a cheap item may be the reason
+someone comes in.
+
+
+================================================================================
+14. UNUSUAL DAYS
+================================================================================
+
+Finds days that earned far more or less than normal and gives the likely cause.
+Needs sales on at least 14 different days.
+
+STEP 1: WHAT IS NORMAL? For each date, take the MEDIAN revenue of the selling
+days in the 57 days around it (28 before, the day itself, 28 after). The median
+is the middle value, so one huge day barely moves it, unlike an average. Using
+nearby days means steady growth or a busy season isn't reported as strange.
+
+STEP 2: DO WEEKDAYS MATTER? If Saturdays are always double, a double Saturday is
+normal. With 6 or more weeks of data, the app works out how each weekday usually
+compares with normal:
+    weekday factor = median of (actual / normal) for that weekday
+    usual for a day = normal x its weekday factor
+It uses this only if it makes the average miss at least 20% smaller. With few
+sales a day, weekday differences are mostly luck.
+
+STEP 3: HOW FAR OFF IS EACH DAY?
+    deviation = actual / usual - 1          (0.8 means 80% above usual)
+
+STEP 4: HOW FAR IS TOO FAR?
+    MAD   = median distance of the deviations from their own median
+    limit = the larger of  3.5 x 1.4826 x MAD   and   0.6
+    A day is flagged if its deviation, up or down, is beyond the limit.
+MAD measures the shop's normal ups and downs. The number 1.4826 converts it to
+the familiar standard deviation scale. 3.5 is a common cautious cut-off. The 0.6
+means a day must always be at least 60% away from usual.
+  Example: MAD 0.1   limit = 0.52, so 0.6 is used
+           MAD 0.2   limit = 1.04, so a day must be over twice the usual
+When the limit is 1 or more, low days can't be flagged, because a day can't be
+more than 100% below usual. In a shop that varies that much, a quiet day is
+normal.
+
+STEP 5: DAYS WITH NO SALES. A missing day is flagged only if the shop sold on at
+least 95% of that weekday's dates and the file has at least 14 of that weekday.
+Regular closing days are therefore never flagged.
+
+STEP 6: THE CAUSE. "Extra" is actual minus usual. The first that fits is used:
+  high day
+    1. one sale explains at least half the extra (after taking off a typical
+       sale)
+    2. one product, above its own daily average, explains at least half
+    3. otherwise more sales, or bigger sales, whichever grew more
+  low day
+    fewer sales, or smaller sales, whichever fell more
+  no rows: "No sales recorded"
+
+The list is sorted by the size of the difference in rupees. The page shows 5
+first. If nothing is unusual, it names the day furthest from usual.
+
+HOW OFTEN IS IT WRONG? In tests with made-up, ordinary data, about 0.6 to 1.2
+days were flagged per 180 days by pure luck. The cause describes what was
+different that day. It doesn't know about festivals, weather or offers.
+
+
+================================================================================
+15. INSIGHTS: THE CALCULATED ONES
+================================================================================
+
+These cards use fixed rules, with no AI. A card appears only when there is
+enough data. Click one to see its numbers and why it appeared.
+
+REVENUE UP/DOWN WEEK OVER WEEK
+    Latest 7 days against the 7 before. Needs 14 days of dates. Lists the 4
+    biggest changes in rupees across product, category, agent, location and
+    payment method.
+
+UNUSUAL SALES DAY
+    The top result from section 14, so the two always agree.
+
+PRODUCT CONCENTRATION
+    Number of leading products = 20% of all products, rounded up. Their revenue
+    is divided by the revenue of all named products. Needs 3 or more products.
+      Example: 12 products: 2.4 rounds up to 3. If those 3 earn 70% of revenue,
+      the shop depends heavily on them.
+
+PAYMENT METHOD / LOCATION MIX CHANGED
+    Each one's share of revenue in the latest 30 days minus its share in the 30
+    before. Needs 60 days. Shown if the largest shift is 5 percentage points or
+    more. Going from 40% to 48% is 8 points. A share can fall while its revenue
+    rises.
+
+GROSS MARGIN
+    The margin from section 8. Here, coverage is the share of ROWS with a cost.
+    On the dashboard tile it is the share of REVENUE, so the two can differ.
+
+MONTH-ONE REPEAT RATE
+    Customers are grouped by the month of their first purchase in the file.
+    For each group:
+      rate = customers who bought again the next calendar month / group size
+    The card shows the plain average over up to the 8 latest groups. Only groups
+    whose following month is complete are used. The month of the latest sale is
+    always treated as incomplete. Needs at least 3 customers.
+    Someone who first bought before the file starts looks like a new customer,
+    so the earliest groups are less reliable. Names such as "Walk-in" aren't
+    removed here, unlike in section 18.
+
+
+================================================================================
+16. INSIGHTS: THE AI-WRITTEN ONES
+================================================================================
+
+Needs ANTHROPIC_API_KEY in backend/.env. Without it, the calculated cards still
+show.
+
+HOW IT WORKS
+  1. The backend calculates a summary: totals, the last 26 weeks, the top and
+     bottom 5 products, weekday and month averages, breakdowns by category,
+     location, agent and payment method, profit, and the repeat rate.
+  2. It sends the summary to Claude (model claude-sonnet-5) and asks for 3 to 6
+     one-sentence findings, each quoting a number from the summary.
+  3. The findings are stored, so opening the page again costs nothing. Refresh
+     deletes them and asks for new ones.
+
+WHAT IS SENT: totals, and the NAMES of products, categories, locations and
+agents. Individual sales rows and customer names or IDs are never sent.
+
+HOW FAR TO TRUST IT: the numbers given to the AI are the same ones the dashboard
+uses. The AI is told to quote only those, but the code doesn't check that it
+did. If a finding matters, check it against the charts.
+
+
+================================================================================
+17. ASK A QUESTION
+================================================================================
+
+You type a question in plain English. Also needs the API key.
+
+HOW IT WORKS
+  1. Claude gets your question, the available fields, the date range, and up to
+     20 example values each for category, location, agent and payment method.
+     It doesn't get sales rows.
+  2. It returns a small form, not an answer. For example, "top 5 products"
+     becomes:
+         operation  top_n
+         group by   product
+         metric     revenue, sum
+         limit      5
+  3. The backend checks the form and does the calculation itself.
+  4. The answer sentence is filled into a fixed template.
+
+The AI chooses WHAT to calculate. It never does the calculation, and it never
+writes code that the app runs.
+
+WHAT IT CAN DO
+  operations   rank a top list, group and total, trend by week or month, single
+               number
+  measures     revenue, units, number of sales, unit price
+  maths        sum, average, count, highest, lowest
+  filters      by date, product, category, location, agent, payment method
+  At most 50 groups are returned.
+
+REMEMBERED QUESTIONS. The form for a question is stored for that file, ignoring
+capital letters and extra spaces. Asking again skips the AI but recalculates the
+numbers.
+
+LIMITS
+  * It can't answer about customers, costs or profit.
+  * Text filters must match exactly. "samsung" won't find "Samsung TV".
+  * Average unit price is an average over rows, not weighted by quantity.
+  * It can misread a question. Check that the answer's wording matches what you
+    meant.
+
+
+================================================================================
+18. CUSTOMERS TO WIN BACK
+================================================================================
+
+Lists regular customers who have gone quiet. Needs a customer name, phone or ID.
+
+    visit      = a day on which the customer made a purchase
+                 (several items on one day are one visit; a refund alone isn't)
+    regular    = 3 or more visits
+    usual gap  = median number of days between visits
+    days away  = last sale in the file - customer's last visit
+
+    LISTED IF   days away >= 14   AND   days away > 2 x usual gap
+
+  Example: visits on 1, 11 and 19 January and 2 February
+    gaps 10, 8 and 14 days; usual gap = 10
+    file ends 1 March: 27 days away. 27 >= 14 and 27 > 20, so listed.
+  Someone who normally comes every 30 days would not be listed after 27 days.
+
+Each customer is judged by their own rhythm, so a monthly shopper isn't called
+lost after three weeks.
+
+The list is sorted by total spent, highest first. It shows the last visit, the
+usual gap, the number of visits, total spent, average per visit and the product
+they spent most on. The page shows 8 first, and "Download list" saves them all as
+customers-to-win-back.csv.
+
+Names like "Walk-in", "Cash", "Guest" and "Unknown" are skipped. Together they
+would look like one very loyal customer.
+
+ASSUMES the same person is always written the same way. "Ravi K" and "Ravi
+Kumar" count as two people, and so do "Ravi" and "ravi". Two people with the
+same name count as one. The app doesn't know why someone stopped, and it doesn't
+contact anyone.
+
+
+================================================================================
+19. THE SCREENS, SIDEBAR AND ANIMATIONS
+================================================================================
+
+  /login, /signup            account pages
+  /upload                    upload a file, see and rename past files
+  /datasets/<id>/mapping     review the columns
+  /dashboard/<id>            the dashboard
+  /dashboard                 opens your newest ready file
+
+SIDEBAR. Shows up to 4 files. If you open an older one, it takes the last place.
+On a dashboard it also has links to each section and highlights the one you are
+reading.
+
+ANIMATIONS. Numbers count up over about three quarters of a second. Charts are
+drawn when you scroll to them. Grey placeholders show while data loads. The
+number and scrolling animations are skipped if your computer is set to reduce
+motion.
+
+NUMBERS use Indian grouping (Rs 5,34,214) and are usually rounded to the nearest
+rupee. The calculations use the unrounded values.
+
+
+================================================================================
+20. THE DATABASE
+================================================================================
+
+  shops              id, name
+  users              email, password hash, which shop
+  uploaded_datasets  one per file: filename, your name for it, status, row
+                     counts, detected and confirmed columns, ticked statuses
+  sales_records      one per sale: date, product, category, location, agent,
+                     customer, payment method, quantity, unit price, unit cost,
+                     revenue, gross profit, incomplete flag, extra columns,
+                     row hash
+  insight_cards      saved AI findings
+  nl_queries         saved questions and their forms
+
+* Revenue and gross profit are calculated by Postgres, so they always match the
+  quantity, price and cost.
+* The row hash is a fingerprint (SHA-256) of the whole row. The database refuses
+  two rows with the same fingerprint in the same file. The same row may appear
+  in two different files.
+* Changes to the tables are made by Alembic migrations in
+  backend/alembic/versions. "alembic upgrade head" applies them.
+* The database itself is still called insights_picker, the project's old name.
+
+
+================================================================================
+21. THE FULL LIST OF API ADDRESSES
+================================================================================
+
+With the backend running, http://localhost:8000/docs has an interactive version.
+
+ACCOUNT
+  POST  /auth/signup       create a shop and user
+  POST  /auth/login        log in
+  POST  /auth/refresh      get new tokens
+  GET   /auth/me           who am I
+
+FILES
+  POST  /datasets/upload
+  GET   /datasets                          list, newest first
+  GET   /datasets/<id>
+  PATCH /datasets/<id>                     rename
+  GET   /datasets/<id>/preview             column suggestions
+  POST  /datasets/<id>/confirm-mapping     clean and store
+
+DASHBOARD (all GET, all start with /dashboard/<id>)
+  /summary               basic numbers          section 8
+  /highlights            Quick read             section 8
+  /revenue               by day, week or month  section 9
+  /top-products          top and lowest         section 9
+  /day-of-week           weekday averages       section 9
+  /category-breakdown    /location-breakdown    /payment-method-breakdown
+  /agent-performance     /agent-detail          section 10
+  /forecast              1 to 12 weeks          section 11
+  /compare               two periods            section 12
+  /what-if-baseline      totals per product     section 13
+  /unusual-days                                 section 14
+  /actionable-insights   calculated insights    section 15
+  /win-back                                     section 18
+  /seasonality           average per calendar month across years (works, but no
+                         chart on the page uses it)
+
+AI
+  GET   /datasets/<id>/insights            section 16
+  POST  /datasets/<id>/query               section 17
+
+OTHER
+  GET   /health                            is the backend running?
+
+
+================================================================================
+22. WHERE TO FIND THINGS IN THE CODE
+================================================================================
+
+backend/app/
+  main.py                       starts the API
+  config.py                     settings, read from backend/.env
+  deps.py                       "who is asking?" checks
+  core/security.py              passwords and tokens
+  models/                       database tables
+  schemas/                      shape of requests and responses
+  routers/                      the API addresses
+  services/
+    ingestion/parser.py           reads files              section 5
+    ingestion/column_detector.py  guesses columns          section 6
+    ingestion/cleaner.py          cleans rows              section 7
+    aggregates.py                 basic numbers, charts    sections 8-10
+    forecasting.py                forecast                 section 11
+    comparison.py                 compare periods          section 12
+    what_if.py                    simulator's start data   section 13
+    unusual_days.py               unusual days             section 14
+    actionable_insights.py        calculated insights      section 15
+    insights.py                   AI insights              section 16
+    nl_query.py, query_dsl.py     question box             section 17
+    win_back.py                   win back customers       section 18
+    llm/                          talks to Claude; holds the prompts
+    storage.py                    saves uploaded files
+
+frontend/src/
+  pages/                        one file per screen
+  components/                   cards, sidebar, forms
+  components/charts/            the charts
+  api/                          calls to the backend
+  lib/whatIf.ts                 the simulator's maths      section 13
+  lib/periods.ts                date helpers
+  hooks/                        login state and the file list
+
+docker-compose.yml              the database
+.vscode/tasks.json              Ctrl+Shift+B starts everything
+samples/                        an example sales file
+
+
+================================================================================
+23. TESTS
+================================================================================
+
+There are 127 automated tests in backend/tests. They cover the maths, column
+detection, cleaning and question handling, and they don't need the database.
+From the backend folder, with the virtual environment active:
+
+    pytest
+
+There are no automated tests for the web pages or the simulator's browser maths.
+
+
+================================================================================
+24. KNOWN LIMITS
+================================================================================
+
+DATA
+  * One row counts as one sale (section 3).
+  * No currency conversion.
+  * Files can't be combined, and there is no delete button.
+  * Two genuine sales that are identical in every column are treated as one.
+  * Spelling matters: "TV" and "Tv" are two products.
+
+DISPLAY
+  * Upload times appear about 5 and a half hours behind Indian time, because the
+    server's time is shown without converting it. Sale dates are not affected.
+
+ACCOUNTS
+  * One user per shop. You can't invite others.
+  * No password reset or email verification.
+
+RUNNING IT
+  * It is set up for one computer. Before putting it online it would need HTTPS,
+    a strong JWT_SECRET, a new database password, limits on login attempts,
+    backups and proper file storage.
+  * Each dashboard card reloads the file's rows, so very large files are slower.
+
+ANALYSIS
+  * It shows what happened, not why.
+  * Small files give shaky results. With a few sales a day, one large sale can
+    decide a trend, a weekday average or a forecast.
+
+
+================================================================================
+25. EVERY THRESHOLD IN ONE TABLE
+================================================================================
+
+  Largest upload                                  25 MB
+  Longest custom file name                        120 characters
+  Shortest password                               8 characters
+  Access / refresh token life                     30 minutes / 14 days
+
+  Values checked per column                       first 200
+  Score needed to suggest a role                  0.5
+  Dates in dd/mm style before testing both orders 50%
+
+  Products in top / lowest list                   10 / 10
+  Groups shown before "Other"                     7 (up to 8 if no "Other")
+  Agents shown                                    12
+  Agent groups                                    80% and 95%
+
+  Forecast length                                 4 weeks
+  Full weeks needed for any forecast              2
+  Weeks in the recent average / trend line        8 / 12
+  Each trend step compared with the one before    85%
+  Full weeks before last year can be used         60, plus 6 or 7 for testing
+  Tests on past weeks                             3 to 12
+  Win needed to replace the recent average        15% smaller miss
+  Likely range                                    about 8 weeks in 10
+
+  Dates covered before a comparison is allowed    90%
+  Cost coverage gap allowed when comparing profit 5 points
+  Growers / fallers shown                         4 / 4
+
+  Price slider                                    -30% to +30%
+  Most products you can drop                      10, and at most half
+
+  Selling days needed for unusual days            14
+  Window for "normal"                             57 days
+  Smallest unusual difference                     60%
+  Spread multiplier                               3.5
+  Weeks before weekdays are considered            6
+  Improvement needed to use weekdays              20%
+  Open share before a missing day is odd          95%
+  Share that makes one sale or product the cause  50%
+
+  Visits to be a regular                          3
+  Away for at least                               14 days
+  Away compared with the usual gap                more than 2 times
+
+  Weeks sent to the AI                            26
+  Most groups returned by a question              50
+
+
+================================================================================
+26. WHERE THESE NUMBERS COME FROM
+================================================================================
+
+Section 25 lists the numbers. This section says why each was chosen. None was
+learned from your own shop. Each is one of three kinds:
+  [S] standard    widely used elsewhere
+  [T] tested      checked with trials on made-up or sample data
+  [J] judgement   reasonable, but another value could be defended
+
+ACCOUNTS AND FILES
+  [J] 25 MB               far more than a small shop's export, but stops a huge
+                          file from using up the memory
+  [J] 120 characters      long enough for a name, short enough to display
+  [S] 8 characters        a common minimum for passwords
+  [J] 30 minutes, 14 days a stolen pass stops working soon, but you rarely have
+                          to log in again
+
+COLUMN GUESSING (you confirm the result, so a wrong guess can be corrected)
+  [J] 0.62 + 0.02 a letter  any header match is enough by itself (above 0.5), and
+                            longer, more specific matches win
+  [J] 0.92 maximum          a header alone never counts as certain
+  [J] 0.3 for contents      contents alone aren't enough (0.3 is below 0.5),
+                            except for clear status words
+  [J] 0.5 to suggest        below half sure, it is better to ask you
+  [J] first 200 values      enough to see the pattern, and quick
+  [J] 80% readable          allows for some blanks and typing mistakes
+  [J] average under 1,000   quantities are usually small whole numbers and
+                            prices are often larger
+  [J] 40% status words      allows for a shop's own extra statuses
+  [J] under 5% / over 30%   categories repeat a lot, product names less so
+  [J] net +0.05, gross      just enough to break a tie in favour of the amount
+      -0.05                 after discounts
+  [J] 0.75 for a customer   below what an ID column scores, as names can be
+      name                  shared by two people
+
+CLEANING
+  [J] 50% of dates          tests both day orders only if most dates need it
+  [J] shorter period wins   swapping day and month scatters dates over a year
+  [J] day first if tied     the usual order in India
+  [J] missing quantity = 1  only if there is no quantity column at all. For
+                            services, one row is usually one job
+  [J] every column must     two similar sales are more likely real than a
+      match to be a copy    mistake
+
+CHARTS AND AGENTS
+  [J] 10 products, 12       what fits on the page and can still be read
+      agents
+  [J] 8 groups              the chart has 8 colours that are easy to tell apart
+  [J] closed days left out  an average for "Sunday" should describe Sundays when
+      of weekday averages   you were open
+  [S] 80% and 95%           the usual ABC (80/20) split
+
+FORECAST
+  [J] 4 weeks ahead         useful for ordering stock. Further ahead is mostly
+                            guesswork
+  [T] 8 week average        smooths out lucky weeks but still follows change. It
+                            beat the last week, 4 weeks and the older forecast
+                            on both sample files
+  [J] 12 weeks for a trend  about a quarter of a year: recent, but long enough
+                            for a line
+  [T] 85% steps             a levelling-off trend is a textbook idea. The 85%
+                            was chosen by judgement, then tested as a whole
+  [T] 15% better            10%, 15% and 20% gave nearly the same results, so the
+                            middle one was used
+  [J] 60 weeks for last     a year, plus the 8 weeks needed to compare the two
+      year                  years
+  [J] 4 weeks to learn from the least from which a trend can sensibly be drawn
+  [J] 3 to 12 tests         fewer than 3 can be luck. More than 12 would judge
+                            the method on old conditions
+  [J] 8 in 10 range         a 95% range would often be too wide to be useful
+
+COMPARE PERIODS
+  [J] 90% of dates          lets a shop miss a day or two, but blocks a
+                            comparison with a mostly empty period
+  [J] 5 points of cost      small enough that profit still means the same thing
+      coverage
+  [J] 4 each way            the main changes without a long list
+  [J] 7, 30 or 90 days      a week, a month and a quarter
+
+WHAT IF
+  [J] -30% to +30%          beyond that, a straight-line guess about shoppers
+                            isn't believable
+  [J] response 0 to 2       from "nobody cares" to "very price sensitive". It is
+                            a choice for you, not a measurement
+  [J] at most 10 products,  dropping more would be a different business, and
+      or half               "they buy something else" would stop making sense
+
+UNUSUAL DAYS
+  [J] 14 selling days       two weeks, the least that shows a normal day
+  [J] 57 days               four weeks on each side of the day: long enough to be
+                            steady, short enough to follow the season
+  [S] 3.5 and 1.4826        the usual rule for outliers when using medians
+  [T] 60% away              keeps ordinary days from being flagged often (0.6 to
+                            1.2 false alarms per 180 days)
+  [T] 20% better, 6 weeks   weekdays differ by chance when sales are few, so they
+                            are used only when they clearly help
+  [J] 95% open              the shop almost never misses that weekday
+  [J] half the extra        "mostly" should mean at least half
+
+CALCULATED INSIGHTS
+  [J] 7 against 7 days      both contain every weekday once, so they are fair
+  [J] 30 against 30 days    shares need more sales than totals to be steady
+  [J] 5 points              ignores small wobbles
+  [S] top 20% of products   from the 80/20 idea
+  [J] 3 products, 3         with fewer, the result says nothing
+      customers
+
+WIN BACK
+  [J] 3 visits              the fewest that give two gaps to compare
+  [J] 2 x the usual gap     being a bit late is normal. Twice as late is not
+  [J] 14 days at least      someone who comes daily isn't lost after a weekend
+  [J] median gap            one long holiday doesn't change what is "usual"
+
+AI
+  [J] 26 weeks              half a year shows a trend without sending more than
+                            is needed
+  [J] 3 to 6 findings       enough to be useful, few enough to read
+  [J] 20 example values     lets the AI recognise your names cheaply
+  [J] 50 groups             more wouldn't fit in a chart
+
+WHAT WOULD MAKE THE RESULTS MORE ACCURATE
+  More history    helps the most. 66 full weeks lets the forecast use last year
+  Cost column     filled in for every row, gives profit everywhere
+  Bill number     keeps identical sales apart. The app doesn't yet use it to
+                  group rows into one sale
+  Customer ID     is better than a name for win back and repeat rate
+  Ideas not built yet: marking festivals and closed days, learning how shoppers
+  react from your past price changes, and judging each customer by how
+  irregular their visits are.
+
+
+================================================================================
+27. SMALL GLOSSARY
+================================================================================
+
+  API                the addresses the web page uses to ask the backend for data
+  Cost coverage      how much of your revenue has a known cost
+  Dataset            one uploaded file
+  Gross margin       gross profit as a percentage of revenue
+  Hash               a fingerprint of some data that can't be turned back
+  MAD                median absolute deviation, a measure of normal ups and
+                     downs that extreme days barely affect
+  Mapping            which column plays which role
+  Median             the middle value when sorted
+  Outlier            a value far from the rest
+  Percentage point   the plain difference between two percentages
+  Standard deviation the usual measure of how much values spread out
+  Token (JWT)        a signed pass that proves you are logged in

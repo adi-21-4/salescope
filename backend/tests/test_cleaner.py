@@ -160,3 +160,36 @@ def test_line_total_with_zero_quantity_flagged_incomplete_not_inf():
     result = clean_dataframe(df, mapping)
     assert result.incomplete_count == 1
     assert result.clean_df["unit_price"].isna().all()
+
+
+def _clean_dates(values: list[str]):
+    df = pd.DataFrame({"Date": values, "Amount": [str(i + 1) for i in range(len(values))]})
+    result = clean_dataframe(df, {"Date": "date", "Amount": "line_total"})
+    return result.invalid_date_count, [d.date().isoformat() for d in result.clean_df["sale_date"]]
+
+
+def test_day_first_dates_are_not_swapped_or_dropped():
+    assert _clean_dates(["05/04/2026", "13/04/2026", "28/04/2026"]) == (0, ["2026-04-05", "2026-04-13", "2026-04-28"])
+
+
+def test_month_first_dates_still_parse():
+    assert _clean_dates(["04/05/2026", "04/13/2026", "04/28/2026"]) == (0, ["2026-04-05", "2026-04-13", "2026-04-28"])
+
+
+def test_ambiguous_dates_use_order_giving_the_shorter_period():
+    assert _clean_dates(["01/04/2026", "02/04/2026", "03/04/2026"])[1] == ["2026-04-01", "2026-04-02", "2026-04-03"]
+    assert _clean_dates(["04/01/2026", "04/02/2026", "04/03/2026"])[1] == ["2026-04-01", "2026-04-02", "2026-04-03"]
+
+
+def test_iso_dates_unaffected_by_day_first_handling():
+    assert _clean_dates(["2026-04-05", "2026-04-13"]) == (0, ["2026-04-05", "2026-04-13"])
+
+
+def test_same_sale_on_different_invoices_is_not_a_duplicate():
+    df = pd.DataFrame({
+        "Invoice": ["INV1", "INV2", "INV2"], "Date": ["2026-01-01"] * 3,
+        "Product": ["Mouse"] * 3, "Amount": ["500"] * 3,
+    })
+    result = clean_dataframe(df, {"Invoice": "ignore", "Date": "date", "Product": "product", "Amount": "line_total"})
+    assert result.rows_clean == 2
+    assert result.duplicate_count == 1

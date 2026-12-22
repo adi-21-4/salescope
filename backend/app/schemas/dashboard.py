@@ -8,9 +8,16 @@ class RevenuePoint(BaseModel):
     revenue: float
 
 
+class ForecastPoint(RevenuePoint):
+    low: float
+    high: float
+
+
 class ForecastResponse(BaseModel):
-    method: Literal["insufficient_data", "linear_trend", "holt_winters_trend", "holt_winters_seasonal"]
-    points: list[RevenuePoint]
+    method: Literal["insufficient_data", "recent_average", "trend", "last_year"]
+    points: list[ForecastPoint]
+    # Average miss when tested on this file's own past weeks; None if too short to test.
+    typical_error_pct: float | None
     caveat: str
 
 
@@ -123,3 +130,116 @@ class AgentDetail(BaseModel):
     weekly_revenue: list[RevenuePoint]
     top_products: list[ProductRevenue]
     categories: list[CategoryShare]
+
+
+class ComparedPeriod(BaseModel):
+    start: str
+    end: str
+    days: int
+    days_covered: int
+
+
+class MetricChange(BaseModel):
+    current: float
+    previous: float
+    change: float
+    change_pct: float | None
+
+
+class ComparisonMetrics(BaseModel):
+    revenue: MetricChange
+    sales: MetricChange
+    avg_sale_value: MetricChange
+    units: MetricChange
+    gross_profit: MetricChange | None
+
+
+class RevenueMover(BaseModel):
+    label: str
+    current: float
+    previous: float
+    change: float
+
+
+class RevenueMovers(BaseModel):
+    up: list[RevenueMover]
+    down: list[RevenueMover]
+
+
+class RunningTotalPoint(BaseModel):
+    day: int
+    current: float | None
+    previous: float | None
+
+
+class PeriodComparison(BaseModel):
+    current_period: ComparedPeriod
+    previous_period: ComparedPeriod
+    data_start: str | None
+    data_end: str | None
+    is_comparable: bool
+    metrics: ComparisonMetrics
+    revenue_per_day_change_pct: float | None
+    movers: dict[str, RevenueMovers]
+    running_total: list[RunningTotalPoint]
+
+
+class ProductBaseline(BaseModel):
+    product: str | None
+    revenue: float
+    units: float
+    cost: float | None
+
+
+class WhatIfBaseline(BaseModel):
+    start: str
+    end: str
+    products: list[ProductBaseline]
+
+
+class WinBackCustomer(BaseModel):
+    customer: str
+    visits: int
+    total_spent: float
+    avg_per_visit: float
+    usual_gap_days: int
+    last_purchase: str
+    days_away: int
+    favourite_product: str | None
+
+
+class WinBackResponse(BaseModel):
+    has_customers: bool
+    as_of: str | None
+    regular_count: int
+    customers: list[WinBackCustomer]
+
+
+class UnusualDayCause(BaseModel):
+    kind: Literal["one_sale", "product", "more_sales", "bigger_sales", "fewer_sales", "smaller_sales", "no_sales"]
+    product: str | None
+    amount: float | None
+
+
+class UnusualDay(BaseModel):
+    date: str
+    revenue: float
+    usual: float
+    change: float
+    sales: int
+    usual_sales: float
+    cause: UnusualDayCause
+
+
+class DailyRevenue(BaseModel):
+    date: str
+    revenue: float
+    usual: float
+
+
+class UnusualDaysResponse(BaseModel):
+    has_enough_data: bool
+    by_weekday: bool
+    daily: list[DailyRevenue]
+    days: list[UnusualDay]
+    furthest: UnusualDay | None

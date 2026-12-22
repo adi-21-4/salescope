@@ -1,3 +1,4 @@
+import { SkeletonLines } from "@/components/DashboardSkeleton";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -92,7 +93,7 @@ export default function MappingReview() {
     }
   }
 
-  if (isLoading) return <p>Loading column preview…</p>;
+  if (isLoading) return <div className="skeleton-preview" role="status"><span className="sr-only">Loading column preview…</span><SkeletonLines count={8} /></div>;
 
   if (result) {
     return (
@@ -196,7 +197,7 @@ export default function MappingReview() {
             disabled={isSubmitting || missingRequired.length > 0 || !hasPriceRole}
           >
 
-            {isSubmitting ? "Cleaning data…" : "Confirm & build dashboard"}
+            {isSubmitting ? <><i className="button-spinner" aria-hidden="true" />Cleaning data…</> : "Confirm & build dashboard"}
           </Button>
         </CardContent>
       </Card>

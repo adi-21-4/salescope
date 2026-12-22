@@ -40,22 +40,39 @@ def _to_clean_text(series: pd.Series) -> pd.Series:
     return series.map(lambda value: None if pd.isna(value) or not str(value).strip() else str(value).strip())
 
 
-def _row_hash(row: pd.Series) -> str:
-    unit_cost = None if pd.isna(row["unit_cost"]) else row["unit_cost"]
-    key = "|".join(
-        [
-            row["sale_date"].date().isoformat(),
-            str(row["product_name"]).strip().lower(),
-            str(row["quantity"]),
-            str(row["unit_price"]),
-            str(row["location"]).strip().lower(),
-            str(row["agent"]).strip().lower(),
-            str(row["customer_id"]).strip().lower(),
-            str(unit_cost),
-            str(row["payment_method"]).strip().lower(),
-        ]
+_SLASH_DATE = r"^\s*\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b"
+
+
+def _parse_dates(series: pd.Series) -> pd.Series:
+    """Parse dates, working out day/month order for values like 05/04/2026.
+
+    pandas assumes month-first, which silently swaps or drops day-first dates.
+    Prefer the order that parses more rows. If every value is valid both ways,
+    prefer the one covering the shorter period (swapping day and month scatters
+    a real export across the year), then day-first, matching the en-IN locale.
+    """
+    text = series.dropna().astype(str)
+    if text.empty or text.str.match(_SLASH_DATE).mean() < 0.5:
+        return pd.to_datetime(series, errors="coerce")
+
+    day_first = pd.to_datetime(series, errors="coerce", dayfirst=True)
+    month_first = pd.to_datetime(series, errors="coerce", dayfirst=False)
+    if day_first.notna().sum() != month_first.notna().sum():
+        return day_first if day_first.notna().sum() > month_first.notna().sum() else month_first
+    if day_first.notna().any() and (month_first.max() - month_first.min()) < (day_first.max() - day_first.min()):
+        return month_first
+    return day_first
+
+
+def _row_hashes(df: pd.DataFrame) -> pd.Series:
+    """Hash every column of the uploaded row, including unmapped ones. Two sales
+    of the same item on the same day are only duplicates if nothing tells them
+    apart -- an invoice number, time, or note makes them separate sales."""
+    text = df.astype(object).where(df.notna(), "").astype(str)
+    return text.apply(
+        lambda row: hashlib.sha256("\x1f".join(v.strip().lower() for v in row).encode("utf-8")).hexdigest(),
+        axis=1,
     )
-    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 def clean_dataframe(
@@ -95,12 +112,12 @@ def clean_dataframe(
         )
 
     working = pd.DataFrame(index=df.index)
-    working["sale_date"] = pd.to_datetime(df[role_to_col["date"]], errors="coerce")
+    working["sale_date"] = _parse_dates(df[role_to_col["date"]])
     working["product_name"] = (
-        df[role_to_col["product"]].astype(str).str.strip() if "product" in role_to_col else None
+        _to_clean_text(df[role_to_col["product"]]) if "product" in role_to_col else None
     )
     working["category"] = (
-        df[role_to_col["category"]].astype(str).str.strip() if "category" in role_to_col else None
+        _to_clean_text(df[role_to_col["category"]]) if "category" in role_to_col else None
     )
     working["location"] = (
         _to_clean_text(df[role_to_col["location"]]) if "location" in role_to_col else None
@@ -112,7 +129,7 @@ def clean_dataframe(
         _to_clean_text(df[role_to_col["customer_id"]]) if "customer_id" in role_to_col else None
     )
     working["payment_method"] = (
-        df[role_to_col["payment_method"]].astype(str).str.strip() if "payment_method" in role_to_col else None
+        _to_clean_text(df[role_to_col["payment_method"]]) if "payment_method" in role_to_col else None
     )
     # Service businesses often have no quantity column at all -- each row IS one
     # unit of service (one appointment, one booking). Default to 1 rather than
@@ -150,7 +167,7 @@ def clean_dataframe(
     working["is_incomplete"] = incomplete_mask
     incomplete_count = int(incomplete_mask.sum())
 
-    working["row_hash"] = working.apply(_row_hash, axis=1)
+    working["row_hash"] = _row_hashes(df.loc[working.index]) if len(working) else pd.Series(dtype=str)
     before_dedup = len(working)
     working = working.drop_duplicates(subset="row_hash", keep="first")
     duplicate_count = before_dedup - len(working)

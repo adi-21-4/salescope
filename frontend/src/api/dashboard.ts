@@ -43,11 +43,18 @@ export interface PaymentMethodShare {
   pct: number;
 }
 
-export type ForecastMethod = "insufficient_data" | "linear_trend" | "holt_winters_trend" | "holt_winters_seasonal";
+export type ForecastMethod = "insufficient_data" | "recent_average" | "trend" | "last_year";
+
+export interface ForecastPoint extends RevenuePoint {
+  low: number;
+  high: number;
+}
 
 export interface ForecastResponse {
   method: ForecastMethod;
-  points: RevenuePoint[];
+  points: ForecastPoint[];
+  /** Average miss on this file's own past weeks, or null if it is too short to test. */
+  typical_error_pct: number | null;
   caveat: string;
 }
 
@@ -196,5 +203,117 @@ export async function getForecast(datasetId: string, horizonWeeks = 4) {
   const { data } = await apiClient.get<ForecastResponse>(`/dashboard/${datasetId}/forecast`, {
     params: { horizon_weeks: horizonWeeks },
   });
+  return data;
+}
+
+export type ComparisonBaseline = "previous" | "month" | "year";
+export type MoverDimension = "product" | "category" | "location" | "agent" | "payment_method";
+
+export interface ComparedPeriod {
+  start: string;
+  end: string;
+  days: number;
+  days_covered: number;
+}
+
+export interface MetricChange {
+  current: number;
+  previous: number;
+  change: number;
+  change_pct: number | null;
+}
+
+export interface RevenueMover {
+  label: string;
+  current: number;
+  previous: number;
+  change: number;
+}
+
+export interface PeriodComparison {
+  current_period: ComparedPeriod;
+  previous_period: ComparedPeriod;
+  data_start: string | null;
+  data_end: string | null;
+  is_comparable: boolean;
+  metrics: {
+    revenue: MetricChange;
+    sales: MetricChange;
+    avg_sale_value: MetricChange;
+    units: MetricChange;
+    gross_profit: MetricChange | null;
+  };
+  revenue_per_day_change_pct: number | null;
+  movers: Partial<Record<MoverDimension, { up: RevenueMover[]; down: RevenueMover[] }>>;
+  running_total: { day: number; current: number | null; previous: number | null }[];
+}
+
+export async function getPeriodComparison(datasetId: string, start: string, end: string, against: ComparisonBaseline) {
+  const { data } = await apiClient.get<PeriodComparison>(`/dashboard/${datasetId}/compare`, { params: { start, end, against } });
+  return data;
+}
+
+export interface ProductBaseline {
+  product: string | null;
+  revenue: number;
+  units: number;
+  cost: number | null;
+}
+
+export async function getWhatIfBaseline(datasetId: string, start: string, end: string) {
+  const { data } = await apiClient.get<{ start: string; end: string; products: ProductBaseline[] }>(`/dashboard/${datasetId}/what-if-baseline`, { params: { start, end } });
+  return data.products;
+}
+
+export interface WinBackCustomer {
+  customer: string;
+  visits: number;
+  total_spent: number;
+  avg_per_visit: number;
+  usual_gap_days: number;
+  last_purchase: string;
+  days_away: number;
+  favourite_product: string | null;
+}
+
+export interface WinBack {
+  has_customers: boolean;
+  /** The last sale in the file, which "days away" counts back from. */
+  as_of: string | null;
+  regular_count: number;
+  customers: WinBackCustomer[];
+}
+
+export async function getWinBackCustomers(datasetId: string) {
+  const { data } = await apiClient.get<WinBack>(`/dashboard/${datasetId}/win-back`);
+  return data;
+}
+
+export interface UnusualDay {
+  date: string;
+  revenue: number;
+  usual: number;
+  change: number;
+  sales: number;
+  usual_sales: number;
+  cause: {
+    kind: "one_sale" | "product" | "more_sales" | "bigger_sales" | "fewer_sales" | "smaller_sales" | "no_sales";
+    product: string | null;
+    amount: number | null;
+  };
+}
+
+export interface UnusualDays {
+  has_enough_data: boolean;
+  /** True when each day was compared with the same weekday. */
+  by_weekday: boolean;
+  daily: { date: string; revenue: number; usual: number }[];
+  days: UnusualDay[];
+  /** The day furthest from normal, given only when none was unusual. */
+  furthest: UnusualDay | null;
+}
+
+export async function getUnusualDays(datasetId: string) {
+  const { data } = await apiClient.get<UnusualDays>(`/dashboard/${datasetId}/unusual-days`);
   return data;
 }

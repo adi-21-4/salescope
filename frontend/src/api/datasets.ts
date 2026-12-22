@@ -10,6 +10,7 @@ export type DatasetStatus =
 export interface UploadedDataset {
   id: string;
   original_filename: string;
+  display_name: string | null;
   file_type: string;
   status: DatasetStatus;
   row_count_raw: number | null;
@@ -36,6 +37,12 @@ export async function listDatasets() {
 
 export async function getDataset(id: string) {
   const { data } = await apiClient.get<UploadedDataset>(`/datasets/${id}`);
+  return data;
+}
+
+/** An empty name goes back to the file's own name. */
+export async function renameDataset(id: string, name: string) {
+  const { data } = await apiClient.patch<UploadedDataset>(`/datasets/${id}`, { name });
   return data;
 }
 

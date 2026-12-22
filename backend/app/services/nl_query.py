@@ -42,29 +42,48 @@ def normalize_question(question: str) -> str:
     return re.sub(r"\s+", " ", question.strip().lower())
 
 
-_METRIC_LABEL = {"revenue": "revenue", "quantity": "units sold", "avg_price": "average price", "count": "count"}
+_METRIC_LABEL = {"revenue": "revenue", "quantity": "units sold", "avg_price": "unit price"}
+_AGG_LABEL = {"sum": "total", "avg": "average", "max": "highest", "min": "lowest"}
+
+
+def _is_count(spec: QuerySpec) -> bool:
+    return spec.metric == "count" or spec.agg == "count"
+
+
+def value_format(spec: QuerySpec) -> str:
+    """Whether result values are money or plain numbers (sales counts, units)."""
+    return "number" if _is_count(spec) or spec.metric == "quantity" else "currency"
+
+
+def _format_value(spec: QuerySpec, value: float) -> str:
+    if value_format(spec) == "currency":
+        return f"₹{value:,.2f}"
+    return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
 def format_answer(spec: QuerySpec, result: dict) -> str:
     """Deterministic templated summary of the query result -- not a second LLM
     call, to keep NL query latency/cost bounded to one model call per question."""
     data = result["data"]
-    metric_label = _METRIC_LABEL.get(spec.metric, spec.metric)
-
     if not data:
         return "No matching data found."
 
+    label = "number of sales" if _is_count(spec) else f"{_AGG_LABEL[spec.agg]} {_METRIC_LABEL[spec.metric]}"
+    first = _format_value(spec, data[0]["value"])
+
     if spec.operation == "single_value":
-        return f"Total {metric_label}: {data[0]['value']:,.2f}"
+        return f"{label.capitalize()}: {first}"
 
     if spec.operation == "top_n":
-        top = data[0]
-        rest = f" (showing top {len(data)})" if len(data) > 1 else ""
-        return f"Top result by {metric_label}: {top['label']} at {top['value']:,.2f}{rest}"
+        rest = f" (showing {len(data)} results)" if len(data) > 1 else ""
+        return f"Top result by {label}: {data[0]['label']} at {first}{rest}"
 
     if spec.operation == "trend":
-        total = sum(p["value"] for p in data)
-        return f"{metric_label.capitalize()} across {len(data)} periods, totaling {total:,.2f}"
+        answer = f"{label.capitalize()} across {len(data)} periods"
+        # Adding up averages or maximums would produce a meaningless figure.
+        if _is_count(spec) or spec.agg == "sum":
+            answer += f", totaling {_format_value(spec, sum(p['value'] for p in data))}"
+        return answer
 
     # groupby_aggregate
-    return f"Breakdown by {spec.group_by} ({len(data)} groups) -- top: {data[0]['label']} at {data[0]['value']:,.2f}"
+    return f"{label.capitalize()} by {spec.group_by} ({len(data)} groups) -- first: {data[0]['label']} at {first}"

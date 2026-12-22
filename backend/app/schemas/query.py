@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -14,3 +16,4 @@ class NLQueryResponse(BaseModel):
     answer_text: str
     data: list[NLDataPoint]
     chart_type: str
+    value_format: Literal["currency", "number"] = "currency"
